@@ -8,11 +8,18 @@ import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.GameMode;
 import net.minestom.server.entity.Player;
 import net.minestom.server.event.player.AsyncPlayerConfigurationEvent;
+import net.minestom.server.instance.Chunk;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.LightingChunk;
 import net.minestom.server.world.DimensionType;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
 public class Main {
+    private static final int SPAWN_RADIUS_CHUNKS = 10;
+
     static void main() {
         MinecraftServer server = MinecraftServer.init();
 
@@ -27,6 +34,8 @@ public class Main {
         Instance theEnd = MinecraftServer.getInstanceManager().createInstanceContainer(DimensionType.THE_END);
         theEnd.setGenerator(SteelWorldGenProvider.getGenerator(42L, Dimension.THE_END));
         theEnd.setChunkSupplier(LightingChunk::new);
+
+        pregenerateSpawnArea(overworld);
 
         MinecraftServer.getGlobalEventHandler().addListener(AsyncPlayerConfigurationEvent.class, (event) -> {
             event.setSpawningInstance(overworld);
@@ -55,5 +64,29 @@ public class Main {
         MinecraftServer.getCommandManager().register(overworldCommand, netherCommand, theEndCommand);
 
         server.start("0.0.0.0", 25565);
+    }
+
+    private static void pregenerateSpawnArea(Instance instance) {
+        int side = SPAWN_RADIUS_CHUNKS * 2 + 1;
+        int total = side * side;
+
+        System.out.printf("Preparing spawn area: %d chunks (%dx%d) around chunk (0, 0)\n", total, side, side);
+
+        long start = System.nanoTime();
+
+        List<CompletableFuture<Chunk>> futures = new ArrayList<>(total);
+        for (int cx = -SPAWN_RADIUS_CHUNKS; cx <= SPAWN_RADIUS_CHUNKS; cx++) {
+            for (int cz = -SPAWN_RADIUS_CHUNKS; cz <= SPAWN_RADIUS_CHUNKS; cz++) {
+                futures.add(instance.loadChunk(cx, cz));
+            }
+        }
+        List<Chunk> chunks = futures.stream().map(CompletableFuture::join).toList();
+
+        LightingChunk.relight(instance, chunks);
+
+        double elapsedSecs = (System.nanoTime() - start) / 1e9;
+
+        System.out.printf("Spawn area prepared: %d chunks in %.2fs (%.1f chunks/s)\n",
+                total, elapsedSecs, total / elapsedSecs);
     }
 }
