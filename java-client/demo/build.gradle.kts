@@ -1,6 +1,6 @@
 plugins {
     application
-    id("com.gradleup.shadow") version "9.6.1"
+    alias(libs.plugins.shadow)
 }
 
 repositories {
@@ -20,14 +20,14 @@ dependencies {
 testing {
     suites {
         val test = named<JvmTestSuite>("test") {
-            useJUnitJupiter("6.0.1")
+            useJUnitJupiter(libs.versions.junit.get())
         }
     }
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
+        languageVersion = JavaLanguageVersion.of(libs.versions.jvm.get().toInt())
     }
 }
 

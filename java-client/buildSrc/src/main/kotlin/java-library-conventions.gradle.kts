@@ -8,6 +8,8 @@ plugins {
 
 group = "com.bluedragonmc"
 
+val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
+
 repositories {
     mavenLocal()
     mavenCentral()
@@ -24,7 +26,7 @@ repositories {
 testing {
     suites {
         val test = named<JvmTestSuite>("test") {
-            useJUnitJupiter("6.0.1")
+            useJUnitJupiter(libs.findVersion("junit").get().requiredVersion)
         }
     }
 }
@@ -35,6 +37,6 @@ tasks.test {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
+        languageVersion = JavaLanguageVersion.of(libs.findVersion("jvm").get().requiredVersion.toInt())
     }
 }
