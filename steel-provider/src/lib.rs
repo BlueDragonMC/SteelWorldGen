@@ -239,25 +239,46 @@ impl WorldgenContext {
     fn clone_from_chunk(&self, chunk: &Chunk, center: ChunkPos) -> Chunk {
         let min_y = chunk.min_y();
         let height = chunk.height();
+        let source = chunk.sections();
+        let section_count = source.sections.len();
 
-        // Finalize and clone each section under a single lock so the clone
-        // copies compact palettes instead of building-mode 8 KB cubes.
-        let sections: Vec<ChunkSection> = chunk
-            .sections()
-            .sections
-            .iter()
-            .map(|s| {
-                let mut guard = s.write();
-                guard.states.finalize_building();
-                guard.biomes.finalize_building();
-                let states = guard.states.clone();
-                let biomes = guard.biomes.clone();
-                drop(guard);
-                let mut new_section = ChunkSection::new_with_biomes(states, biomes);
-                new_section.recalculate_counts();
-                new_section
-            })
+        // `ChunkSection`'s block palette is private, so read the generated
+        // states through the bulk column API and rebuild compact palettes.
+        let mut block_cubes: Vec<_> = (0..section_count)
+            .map(|_| Box::new([[[BlockStateId::default(); 16]; 16]; 16]))
             .collect();
+        let mut column = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                source.read_column_into(x, z, &mut column);
+                for (relative_y, &state) in column.iter().enumerate() {
+                    let section_index = relative_y / 16;
+                    let y = relative_y % 16;
+                    block_cubes[section_index][y][z][x] = state;
+                }
+            }
+        }
+        let biome_values = source.read_all_biomes();
+
+        let mut sections = Vec::with_capacity(section_count);
+        for (section_index, block_cube) in block_cubes.into_iter().enumerate() {
+            let mut biome_cube = Box::new([[[0u16; 4]; 4]; 4]);
+            let biome_base = section_index * 64;
+            for qy in 0..4 {
+                for qz in 0..4 {
+                    for qx in 0..4 {
+                        biome_cube[qy][qz][qx] = biome_values[biome_base + qy * 16 + qz * 4 + qx];
+                    }
+                }
+            }
+
+            let mut section = ChunkSection::new_with_biomes(
+                BlockPalette::from_cube(block_cube),
+                BiomePalette::from_cube(biome_cube),
+            );
+            section.recalculate_counts();
+            sections.push(section);
+        }
 
         Chunk::new(
             Sections::from_owned(sections.into_boxed_slice()),
@@ -326,36 +347,51 @@ fn remap_biomes(section: &SectionHolder, translation: &[u16]) {
     guard.biomes.finalize_building();
 }
 
-/// Rewrites a section's block-state palette so every state ID is translated
-/// from the pinned SteelMC registry to the target Minecraft version's registry
-/// (see [`generated::block_state_translation`]).
+/// Rewrites a chunk's block states so every state ID is translated from the
+/// pinned SteelMC registry to the target Minecraft version's registry (see
+/// [`generated::block_state_translation`]).
 ///
 /// SteelMC is built against an older data version than the client, so a raw
 /// SteelMC state ID would be misinterpreted by the client's block registry.
-/// Heterogeneous palettes are mapped through a flat `[BlockStateId]` cube;
-/// homogeneous ones (air, stone, water, ...) map their single palette value
-/// directly instead of allocating and scanning 4096 cells.
-fn remap_block_states(section: &SectionHolder) {
+/// `ChunkSection`'s block palette is private, so this reads the states in bulk
+/// through [`Sections`] and writes the translated values back the same way.
+fn remap_block_states(chunk: &Chunk) {
     let translation = &generated::BLOCK_STATE_TRANSLATION;
-    let mut guard = section.write();
 
-    if matches!(&guard.states, BlockPalette::Homogeneous(_)) {
-        if let BlockPalette::Homogeneous(state) = &mut guard.states {
-            *state = BlockStateId(translation[state.0 as usize]);
+    // Most builds target the same data version as SteelMC, where translation
+    // is the identity and there is nothing to rewrite.
+    if translation
+        .iter()
+        .enumerate()
+        .all(|(steel_id, &client_id)| steel_id == client_id as usize)
+    {
+        return;
+    }
+
+    let sections = chunk.sections();
+    let mut column = Vec::new();
+    let mut translated_blocks = Vec::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            sections.read_column_into(x, z, &mut column);
+            for (relative_y, &state) in column.iter().enumerate() {
+                let translated = translation[state.0 as usize];
+                if translated != state.0 {
+                    translated_blocks.push((x, relative_y, z, BlockStateId(translated)));
+                }
+            }
         }
+    }
+    if translated_blocks.is_empty() {
         return;
     }
 
-    guard.states.finalize_building();
-    guard.states.enter_building_mode();
-    let Some(cube) = guard.states.as_building_slice_mut() else {
-        return;
-    };
-    for state in cube.iter_mut() {
-        let translated = translation[state.0 as usize];
-        *state = BlockStateId(translated);
+    sections.write_block_batch(&translated_blocks);
+    // `write_block_batch` leaves touched sections in building mode; recounting
+    // finalizes their palettes and restores the cached section counters.
+    for section in &sections.sections {
+        section.write().recalculate_counts();
     }
-    guard.states.finalize_building();
 }
 
 /// Serialize a chunk's sections (block states and biomes) into the raw network
@@ -370,11 +406,11 @@ fn remap_block_states(section: &SectionHolder) {
 #[must_use]
 pub fn serialize_chunk_sections(chunk: &Chunk) -> Vec<u8> {
     let translation = biome_translation();
+    // Remapping preserves air/fluid/ticking classification, so the cached
+    // counters stay valid; the remap helpers finalize palettes defensively.
+    remap_block_states(chunk);
     let mut cursor = Cursor::new(Vec::new());
     for section in &chunk.sections().sections {
-        // Remapping preserves air/fluid/ticking classification, so the cached
-        // counters stay valid; the remap helpers finalize palettes defensively.
-        remap_block_states(section);
         remap_biomes(section, translation);
         section.read().write(&mut cursor);
     }
