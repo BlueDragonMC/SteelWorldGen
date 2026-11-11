@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
 use rayon::ThreadPoolBuilder;
@@ -17,7 +18,7 @@ use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::world::{World, WorldConfig, WorldStorageConfig};
 use steel_core::worldgen::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
 use steel_registry::vanilla_dimension_types;
-use steel_registry::{REGISTRY, Registry};
+use steel_registry::{REGISTRY, Registry, RegistryExt};
 use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{BlockStateId, ChunkPos, Identifier};
 use steel_worldgen::biomes::BiomeSourceKind;
@@ -309,15 +310,38 @@ impl Drop for WorldgenContext {
     }
 }
 
+/// Maps SteelMC biome IDs to the alphabetical rank of their key in the target
+/// data version. Built once, after [`initialize`] has populated the registry.
+///
+/// SteelMC's registry order is not guaranteed to be alphabetical (it follows
+/// the order biome files are enumerated at build time), so the translation has
+/// to use the actual registry rather than assuming `steel_biome_id == rank`.
+static BIOME_TRANSLATION: OnceLock<Vec<u16>> = OnceLock::new();
+
 /// Returns `translation` where `translation[steel_biome_id]` is the index of
 /// that biome in the alphabetically sorted key list of the *target* Minecraft
-/// data version (see [`generated::BIOME_TRANSLATION`]).
+/// data version (see [`generated::BIOME_KEYS_BY_TARGET_RANK`]).
 ///
 /// The target data version may contain biomes the pinned SteelMC does not know
 /// about, so this cannot be computed from SteelMC's registry alone.
 #[must_use]
 pub fn biome_translation() -> &'static [u16] {
-    &generated::BIOME_TRANSLATION
+    BIOME_TRANSLATION.get_or_init(|| {
+        let ranks: HashMap<&str, u16> = generated::BIOME_KEYS_BY_TARGET_RANK
+            .iter()
+            .enumerate()
+            .map(|(rank, key)| (*key, rank as u16))
+            .collect();
+
+        let mut translation = vec![0u16; REGISTRY.biomes.len()];
+        for (id, biome) in REGISTRY.biomes.iter() {
+            let key = biome.key.to_string();
+            translation[id] = *ranks
+                .get(key.as_str())
+                .unwrap_or_else(|| panic!("biome {key} is missing from the target data version"));
+        }
+        translation
+    })
 }
 
 /// Rewrites a section's biome palette so every biome ID is the alphabetical
@@ -497,32 +521,26 @@ mod tests {
     }
 
     #[test]
-    fn biome_translation_is_total_and_alphabetical() {
+    fn biome_translation_maps_every_id_to_its_target_rank() {
         initialize();
 
         let translation = biome_translation();
-        let len = REGISTRY.biomes.len();
-        assert_eq!(translation.len(), len);
+        assert_eq!(translation.len(), REGISTRY.biomes.len());
 
-        // SteelMC registers biomes in alphabetical key order, so its biome IDs
-        // already ascend alphabetically. The target version's biome set is a
-        // superset sorted the same way, so the translation must be a strictly
-        // increasing sequence: biome names keep their relative order.
-        let mut previous: Option<(u16, String)> = None;
+        // SteelMC biome IDs are not guaranteed to be alphabetical (they depend
+        // on the order its biome files were enumerated), so check the actual ID
+        // against the rank of its key in the target list rather than assuming a
+        // monotonically increasing translation.
         for (id, biome) in REGISTRY.biomes.iter() {
             let key = biome.key.to_string();
-            let rank = translation[id];
-            if let Some((previous_rank, previous_key)) = &previous {
-                assert!(
-                    *previous_key < key,
-                    "SteelMC biome IDs must be alphabetical"
-                );
-                assert!(
-                    rank > *previous_rank,
-                    "biome {key} must sort after {previous_key} in the target set"
-                );
-            }
-            previous = Some((rank, key));
+            let expected = generated::BIOME_KEYS_BY_TARGET_RANK
+                .iter()
+                .position(|candidate| *candidate == key)
+                .unwrap_or_else(|| panic!("biome {key} is missing from the target data version"));
+            assert_eq!(
+                translation[id] as usize, expected,
+                "biome {key} must map to its alphabetical rank in the target set"
+            );
         }
     }
 
