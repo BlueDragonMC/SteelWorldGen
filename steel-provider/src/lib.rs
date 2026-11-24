@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,17 +105,21 @@ impl WorldgenContext {
     /// Create a generator for the given world seed in the given [`Dimension`].
     #[must_use]
     pub fn new(seed: u64, dimension: Dimension) -> Self {
-        let generation_pool = Arc::new(
-            ThreadPoolBuilder::new()
+        let generation_pool = Arc::new({
+            let mut builder = ThreadPoolBuilder::new()
                 .num_threads(
                     std::thread::available_parallelism()
                         .map(|n| n.get())
                         .unwrap_or(4),
                 )
-                .thread_name(|i| format!("steelgen-{i}"))
+                .thread_name(|i| format!("steelgen-{i}"));
+            if cfg!(debug_assertions) {
+                builder = builder.stack_size(steel_utils::threading::DEBUG_STACK_SIZE);
+            }
+            builder
                 .build()
-                .expect("failed to create rayon generation pool"),
-        );
+                .expect("failed to create rayon generation pool")
+        });
 
         let generator = Arc::new(match dimension {
             Dimension::Overworld => ChunkGeneratorType::Overworld(OverworldGenerator::new(
@@ -448,11 +454,20 @@ mod tests {
     use steel_registry::vanilla_blocks;
     use steel_utils::BlockPos;
 
+    fn test_context(seed: u64, dimension: Dimension) -> WorldgenContext {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || WorldgenContext::new(seed, dimension))
+            .expect("failed to spawn context thread")
+            .join()
+            .expect("context thread panicked")
+    }
+
     #[test]
     fn generate_with_structures_returns_terrain() {
         initialize();
 
-        let ctx = WorldgenContext::new(42, Dimension::Overworld);
+        let ctx = test_context(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         // Above the overworld build limit — should be air
@@ -482,7 +497,7 @@ mod tests {
     fn generate_with_structures_is_repeatable() {
         initialize();
 
-        let ctx = WorldgenContext::new(42, Dimension::Overworld);
+        let ctx = test_context(42, Dimension::Overworld);
         let first = ctx.generate_with_structures(0, 0);
         let second = ctx.generate_with_structures(0, 0);
 
@@ -510,7 +525,7 @@ mod tests {
     fn serialized_sections_are_not_empty() {
         initialize();
 
-        let ctx = WorldgenContext::new(42, Dimension::Overworld);
+        let ctx = test_context(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         let bytes = serialize_chunk_sections(&chunk);
@@ -548,7 +563,7 @@ mod tests {
     fn serialize_normalizes_every_biome_cell_through_translation() {
         initialize();
 
-        let ctx = WorldgenContext::new(42, Dimension::Overworld);
+        let ctx = test_context(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         // Replace every biome cell with a scrambled but valid registry ID so the
@@ -600,7 +615,7 @@ mod tests {
         // examples/burst_race.rs).
         initialize();
 
-        let ctx = Arc::new(WorldgenContext::new(42, Dimension::Overworld));
+        let ctx = Arc::new(test_context(42, Dimension::Overworld));
         const SIDE: i32 = 9;
         let half = SIDE / 2;
         let positions: Vec<(i32, i32)> = (0..SIDE)
@@ -614,23 +629,28 @@ mod tests {
             let ctx = Arc::clone(&ctx);
             let work = Arc::clone(&work);
             let next = Arc::clone(&next);
-            handles.push(std::thread::spawn(move || {
-                let mut generated = 0usize;
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= work.len() {
-                        break;
-                    }
-                    let (x, z) = work[i];
-                    let chunk = ctx.generate_with_structures(x, z);
-                    assert!(
-                        !chunk.sections().sections.is_empty(),
-                        "chunk ({x},{z}) must have generated sections"
-                    );
-                    generated += 1;
-                }
-                generated
-            }));
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(steel_utils::threading::DEBUG_STACK_SIZE)
+                    .spawn(move || {
+                        let mut generated = 0usize;
+                        loop {
+                            let i = next.fetch_add(1, Ordering::Relaxed);
+                            if i >= work.len() {
+                                break;
+                            }
+                            let (x, z) = work[i];
+                            let chunk = ctx.generate_with_structures(x, z);
+                            assert!(
+                                !chunk.sections().sections.is_empty(),
+                                "chunk ({x},{z}) must have generated sections"
+                            );
+                            generated += 1;
+                        }
+                        generated
+                    })
+                    .expect("failed to spawn generation worker"),
+            );
         }
 
         let mut total = 0usize;
@@ -645,7 +665,7 @@ mod tests {
         initialize();
 
         for dimension in [Dimension::Nether, Dimension::End] {
-            let ctx = WorldgenContext::new(42, dimension);
+            let ctx = test_context(42, dimension);
             let chunk = ctx.generate_with_structures(0, 0);
 
             // The nether and the end both have min_y 0 and height 256 per the

@@ -11,6 +11,8 @@
 //! matches the harness), `WORKERS` (concurrent callers, default
 //! `available_parallelism`).
 
+#![recursion_limit = "256"]
+
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -58,24 +60,29 @@ fn main() {
         let ctx = Arc::clone(&ctx);
         let work = Arc::clone(&work);
         let next = Arc::clone(&next);
-        handles.push(std::thread::spawn(move || {
-            let mut done = 0usize;
-            loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= work.len() {
-                    break;
-                }
-                let (x, z) = work[i];
-                let chunk = ctx.generate_with_structures(x, z);
-                let data = steel_provider::serialize_chunk_sections(&chunk);
-                assert!(
-                    !chunk.sections().sections.is_empty() && !data.is_empty(),
-                    "chunk ({x},{z}) must generate sections"
-                );
-                done += 1;
-            }
-            done
-        }));
+        handles.push(
+            std::thread::Builder::new()
+                .stack_size(steel_utils::threading::DEBUG_STACK_SIZE)
+                .spawn(move || {
+                    let mut done = 0usize;
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= work.len() {
+                            break;
+                        }
+                        let (x, z) = work[i];
+                        let chunk = ctx.generate_with_structures(x, z);
+                        let data = steel_provider::serialize_chunk_sections(&chunk);
+                        assert!(
+                            !chunk.sections().sections.is_empty() && !data.is_empty(),
+                            "chunk ({x},{z}) must generate sections"
+                        );
+                        done += 1;
+                    }
+                    done
+                })
+                .expect("failed to spawn benchmark worker"),
+        );
     }
     let mut done = 0usize;
     for handle in handles {
