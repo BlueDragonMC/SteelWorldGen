@@ -11,9 +11,9 @@ steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "6
 steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
 steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
 tokio = "1.54.1"
-toml = "1.2.1"
+toml = "1.2.2"
 
 [build-dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-zip = "9.4.1"
+zip = "9.8.2"
