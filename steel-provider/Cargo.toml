@@ -6,10 +6,10 @@ edition = "2024"
 [dependencies]
 libc = "0.2.191"
 rayon = "1.12.0"
-steel-core = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
-steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
-steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
-steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "61b238318de572477850820afb96ca4326108deb" }
+steel-core = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "362d44ae11a70eec843d4b0058c4a6dfc972b740" }
+steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "362d44ae11a70eec843d4b0058c4a6dfc972b740" }
+steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "362d44ae11a70eec843d4b0058c4a6dfc972b740" }
+steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "362d44ae11a70eec843d4b0058c4a6dfc972b740" }
 tokio = "1.54.1"
 toml = "1.2.2"
 

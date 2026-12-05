@@ -84,10 +84,10 @@ This project generates chunks much faster than vanilla Minecraft, but slower tha
 
 On my ThinkPad P1 Gen 6 laptop with an Intel Core i7-13800H (20 logical CPU cores), I can generate:
 
-- Steel: 908 chunks/second
-- Fabric: 86 chunks/second
-- steel-provider (my Steel wrapper): 854 chunks/second
-- steel-provider + Minestom world generator wrapper: 494 chunks/second
+- Steel: 1144 chunks/second
+- Fabric: 90 chunks/second
+- steel-provider (my Steel wrapper): 1132 chunks/second
+- steel-provider + Minestom world generator wrapper: 575 chunks/second
 
 Reproduce the benchmarks yourself using `mise run bench`. It takes me about 10 minutes to run all 3 trials.
 

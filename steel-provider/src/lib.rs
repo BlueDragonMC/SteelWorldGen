@@ -454,20 +454,11 @@ mod tests {
     use steel_registry::vanilla_blocks;
     use steel_utils::BlockPos;
 
-    fn test_context(seed: u64, dimension: Dimension) -> WorldgenContext {
-        std::thread::Builder::new()
-            .stack_size(16 * 1024 * 1024)
-            .spawn(move || WorldgenContext::new(seed, dimension))
-            .expect("failed to spawn context thread")
-            .join()
-            .expect("context thread panicked")
-    }
-
     #[test]
     fn generate_with_structures_returns_terrain() {
         initialize();
 
-        let ctx = test_context(42, Dimension::Overworld);
+        let ctx = WorldgenContext::new(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         // Above the overworld build limit — should be air
@@ -497,7 +488,7 @@ mod tests {
     fn generate_with_structures_is_repeatable() {
         initialize();
 
-        let ctx = test_context(42, Dimension::Overworld);
+        let ctx = WorldgenContext::new(42, Dimension::Overworld);
         let first = ctx.generate_with_structures(0, 0);
         let second = ctx.generate_with_structures(0, 0);
 
@@ -525,7 +516,7 @@ mod tests {
     fn serialized_sections_are_not_empty() {
         initialize();
 
-        let ctx = test_context(42, Dimension::Overworld);
+        let ctx = WorldgenContext::new(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         let bytes = serialize_chunk_sections(&chunk);
@@ -563,7 +554,7 @@ mod tests {
     fn serialize_normalizes_every_biome_cell_through_translation() {
         initialize();
 
-        let ctx = test_context(42, Dimension::Overworld);
+        let ctx = WorldgenContext::new(42, Dimension::Overworld);
         let chunk = ctx.generate_with_structures(0, 0);
 
         // Replace every biome cell with a scrambled but valid registry ID so the
@@ -615,7 +606,7 @@ mod tests {
         // examples/burst_race.rs).
         initialize();
 
-        let ctx = Arc::new(test_context(42, Dimension::Overworld));
+        let ctx = Arc::new(WorldgenContext::new(42, Dimension::Overworld));
         const SIDE: i32 = 9;
         let half = SIDE / 2;
         let positions: Vec<(i32, i32)> = (0..SIDE)
@@ -665,7 +656,7 @@ mod tests {
         initialize();
 
         for dimension in [Dimension::Nether, Dimension::End] {
-            let ctx = test_context(42, dimension);
+            let ctx = WorldgenContext::new(42, dimension);
             let chunk = ctx.generate_with_structures(0, 0);
 
             // The nether and the end both have min_y 0 and height 256 per the
