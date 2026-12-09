@@ -11,7 +11,7 @@ use rayon::ThreadPoolBuilder;
 use steel_core::behavior::init_behaviors;
 use steel_core::block_entity::init_block_entities;
 use steel_core::chunk::Chunk;
-use steel_core::chunk::paletted_container::{BiomePalette, BlockPalette};
+use steel_core::chunk::paletted_container::{BiomePalette, BlockPalette, PalettedContainer};
 use steel_core::chunk::section::{ChunkSection, SectionHolder, Sections};
 use steel_core::chunk::status::ChunkStatus;
 use steel_core::entity::damage::DamageHistory;
@@ -22,6 +22,7 @@ use steel_core::worldgen::{ChunkGeneratorType, EndGenerator, NetherGenerator, Ov
 use steel_registry::vanilla_dimension_types;
 use steel_registry::{REGISTRY, Registry, RegistryExt};
 use steel_utils::types::{Difficulty, GameType};
+use steel_utils::serial::WriteTo;
 use steel_utils::{BlockStateId, ChunkPos, Identifier};
 use steel_worldgen::biomes::BiomeSourceKind;
 
@@ -377,72 +378,82 @@ fn remap_biomes(section: &SectionHolder, translation: &[u16]) {
     guard.biomes.finalize_building();
 }
 
-/// Rewrites a chunk's block states so every state ID is translated from the
-/// pinned SteelMC registry to the target Minecraft version's registry (see
-/// [`generated::block_state_translation`]).
-///
-/// SteelMC is built against an older data version than the client, so a raw
-/// SteelMC state ID would be misinterpreted by the client's block registry.
-/// `ChunkSection`'s block palette is private, so this reads the states in bulk
-/// through [`Sections`] and writes the translated values back the same way.
-fn remap_block_states(chunk: &Chunk) {
-    let translation = &generated::BLOCK_STATE_TRANSLATION;
-
-    // Most builds target the same data version as SteelMC, where translation
-    // is the identity and there is nothing to rewrite.
-    if translation
-        .iter()
-        .enumerate()
-        .all(|(steel_id, &client_id)| steel_id == client_id as usize)
-    {
-        return;
-    }
-
-    let sections = chunk.sections();
-    let mut column = Vec::new();
-    let mut translated_blocks = Vec::new();
-    for x in 0..16 {
-        for z in 0..16 {
-            sections.read_column_into(x, z, &mut column);
-            for (relative_y, &state) in column.iter().enumerate() {
-                let translated = translation[state.0 as usize];
-                if translated != state.0 {
-                    translated_blocks.push((x, relative_y, z, BlockStateId(translated)));
-                }
-            }
-        }
-    }
-    if translated_blocks.is_empty() {
-        return;
-    }
-
-    sections.write_block_batch(&translated_blocks);
-    // `write_block_batch` leaves touched sections in building mode; recounting
-    // finalizes their palettes and restores the cached section counters.
-    for section in &sections.sections {
-        section.write().recalculate_counts();
-    }
-}
-
 /// Serialize a chunk's sections (block states and biomes) into the raw network
 /// section byte stream a client-side `ChunkData.Section` reader consumes.
 ///
 /// Sections must already carry current counters; chunks from
 /// [`WorldgenContext::generate_with_structures`] do. Block-state IDs are
 /// translated from the pinned SteelMC registry to the target Minecraft version
-/// (see [`generated::block_state_translation`]) and biome IDs are normalized to
+/// (see [`generated::BLOCK_STATE_TRANSLATION`]) and biome IDs are normalized to
 /// alphabetical key order (see [`biome_translation`]), making the output
 /// identical across builds and independent of SteelMC's data version.
 #[must_use]
 pub fn serialize_chunk_sections(chunk: &Chunk) -> Vec<u8> {
+    let block_translation = &generated::BLOCK_STATE_TRANSLATION;
+    let sections = chunk.sections();
+
+    // Biome IDs are plain palette values without registry validation, so they
+    // can be remapped in place before the section is re-encoded.
     let translation = biome_translation();
-    // Remapping preserves air/fluid/ticking classification, so the cached
-    // counters stay valid; the remap helpers finalize palettes defensively.
-    remap_block_states(chunk);
-    let mut cursor = Cursor::new(Vec::new());
-    for section in &chunk.sections().sections {
+    for section in &sections.sections {
         remap_biomes(section, translation);
-        section.read().write(&mut cursor);
+    }
+
+    // Block-state IDs are *validated* by SteelMC, so a target-version ID cannot
+    // be written back into the SteelMC chunk. Translate while serializing
+    // instead, reading the states in bulk because `ChunkSection`'s palette is
+    // private.
+    let mut block_cubes: Vec<_> = (0..sections.sections.len())
+        .map(|_| Box::new([[[BlockStateId::default(); 16]; 16]; 16]))
+        .collect();
+    let mut column = Vec::new();
+    for x in 0..16 {
+        for z in 0..16 {
+            sections.read_column_into(x, z, &mut column);
+            for (relative_y, &state) in column.iter().enumerate() {
+                let section_index = relative_y / 16;
+                let y = relative_y % 16;
+                block_cubes[section_index][y][z][x] =
+                    BlockStateId(block_translation[state.0 as usize]);
+            }
+        }
+    }
+
+    let biome_values = sections.read_all_biomes();
+    let mut cursor = Cursor::new(Vec::new());
+    for (section_index, block_cube) in block_cubes.into_iter().enumerate() {
+        let source = sections.sections[section_index].read();
+        // Translation preserves air/fluid classification, so the source
+        // counters remain correct for the translated states.
+        source
+            .non_empty_block_count()
+            .write(&mut cursor)
+            .expect("Failed to write block count");
+        source
+            .fluid_count()
+            .write(&mut cursor)
+            .expect("Failed to write fluid count");
+        drop(source);
+
+        BlockPalette::from_cube(block_cube)
+            .write(&mut cursor)
+            .expect("Failed to write block states");
+
+        // Rewrite biome palette so that every block has an associated biome
+        // TODO(26.4): revert and use SteelMC's generated palette
+        let biome_base = section_index * 64;
+        let mut biome_cube = Box::new([[[0u16; 16]; 16]; 16]);
+        for y in 0..16 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    biome_cube[y][z][x] =
+                        biome_values[biome_base + (y / 4) * 16 + (z / 4) * 4 + x / 4];
+                }
+            }
+        }
+        PalettedContainer::<u16, 16>::from_cube(biome_cube)
+            .write(&mut cursor)
+            .expect("Failed to write biomes");
     }
     cursor.into_inner()
 }

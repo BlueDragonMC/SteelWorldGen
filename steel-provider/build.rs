@@ -128,15 +128,19 @@ fn block_state_translation(from: &DataVersion, to: &DataVersion) -> Vec<u16> {
             )
         });
         for (state_key, from_state) in &from_block.states {
-            let to_state = to_block.states.get(state_key).unwrap_or_else(|| {
-                panic!(
-                    "state {key}{state_key} exists in {} but not in {}",
-                    from.version, to.version
-                )
-            });
+            let to_state_id = match to_block.states.get(state_key) {
+                Some(state) => state.state_id,
+                // The block state might still exist, but with different properties
+                None => translate_state_key(state_key, to_block).unwrap_or_else(|| {
+                    panic!(
+                        "state {key}{state_key} exists in {} but not in {}",
+                        from.version, to.version
+                    )
+                }),
+            };
             let index = from_state.state_id as usize;
             assert!(index < total, "from state ID {index} out of range");
-            mapping[index] = to_state.state_id;
+            mapping[index] = to_state_id;
         }
     }
 
@@ -228,7 +232,68 @@ fn read_jar_json<T: for<'de> Deserialize<'de>>(jar: &Path, entry: &str) -> T {
 /// One block's states from `block.json`, keyed by property-state string.
 #[derive(Deserialize)]
 struct BlockData {
+    #[serde(rename = "defaultStateId")]
+    default_state_id: u16,
+    /// Block property name to its allowed values. Absent for blocks without
+    /// properties (for example, stone).
+    #[serde(default)]
+    properties: BTreeMap<String, Vec<String>>,
     states: BTreeMap<String, BlockState>,
+}
+
+/// Maps a source state key onto the target block by keeping the properties the
+/// target still has and taking the target default for any it gained.
+///
+/// This only matters when a block's property set differs between data versions.
+/// Properties the target removed are dropped; properties it added use the
+/// value from its default state.
+fn translate_state_key(source_key: &str, target: &BlockData) -> Option<u16> {
+    let source_properties = parse_state_key(source_key);
+    let default_key = target
+        .states
+        .iter()
+        .find(|(_, state)| state.state_id == target.default_state_id)
+        .map(|(key, _)| key)?;
+    let default_properties = parse_state_key(default_key);
+
+    let mut translated = BTreeMap::new();
+    for (name, allowed) in &target.properties {
+        let value = match source_properties.get(name) {
+            Some(value) if allowed.contains(value) => value.as_str(),
+            _ => default_properties.get(name)?.as_str(),
+        };
+        translated.insert(name.clone(), value.to_string());
+    }
+
+    target
+        .states
+        .get(&format_state_key(&translated))
+        .map(|state| state.state_id)
+}
+
+/// Parses a block state key such as `[has_record=true,playlist_mode=false]`
+/// into its properties. `[]` (a block without properties) yields an empty map.
+fn parse_state_key(key: &str) -> BTreeMap<String, String> {
+    let inner = key
+        .strip_prefix('[')
+        .and_then(|key| key.strip_suffix(']'))
+        .unwrap_or("");
+    inner
+        .split(',')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Formats properties as a block state key, sorted by property name the same
+/// way `block.json` does.
+fn format_state_key(properties: &BTreeMap<String, String>) -> String {
+    let inner = properties
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{inner}]")
 }
 
 #[derive(Deserialize)]

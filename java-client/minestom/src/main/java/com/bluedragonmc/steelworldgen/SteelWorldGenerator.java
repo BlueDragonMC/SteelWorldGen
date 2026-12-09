@@ -6,6 +6,7 @@ import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.generator.GenerationUnit;
 import net.minestom.server.instance.generator.Generator;
 import net.minestom.server.instance.generator.GeneratorImpl;
+import net.minestom.server.instance.palette.Palette;
 import net.minestom.server.network.NetworkBuffer;
 import net.minestom.server.network.packet.server.play.data.ChunkData;
 import net.minestom.server.registry.DynamicRegistry;
@@ -101,7 +102,13 @@ class SteelWorldGenerator implements Generator {
             if (chunkSections != null && sectionIndex < chunkSections.size()
                     && chunkSections.get(sectionIndex).modifier() instanceof GeneratorImpl.SectionModifierImpl sm) {
                 sm.genSection().blocks().copyFrom(section.blockStates());
-                sm.genSection().biomes().setAll((x, y, z) -> BIOME_IDS_BY_STEEL_ID[section.biomes().get(x, y, z)]);
+                final Palette targetBiomes = sm.genSection().biomes();
+                targetBiomes.setAll((x, y, z) ->
+                        BIOME_IDS_BY_STEEL_ID[section.biomes().get(x, y, z)]);
+
+                // Workaround for a Minestom bug where invalid biome palettes are sent, crashing the client.
+                // TODO: remove this
+                targetBiomes.optimize(Palette.Optimization.SIZE);
             } else {
                 int baseY = baseBlockY + sectionIndex * 16;
                 section.blockStates().getAllPresent((x, y, z, state) ->
@@ -112,7 +119,7 @@ class SteelWorldGenerator implements Generator {
                 );
                 section.biomes().getAll((x, y, z, biome) ->
                         unit.modifier().setBiome(
-                                x * 4 + blockX, baseY + y * 4, z * 4 + blockZ,
+                                x + blockX, baseY + y, z + blockZ,
                                 BIOMES_BY_STEEL_ID[biome]
                         )
                 );

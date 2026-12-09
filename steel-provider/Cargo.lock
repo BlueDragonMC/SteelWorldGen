@@ -2021,7 +2021,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 [[package]]
 name = "steel-core"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "arc-swap",
  "base64",
@@ -2073,7 +2073,7 @@ dependencies = [
 [[package]]
 name = "steel-crypto"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "log",
  "rand 0.10.4",
@@ -2085,7 +2085,7 @@ dependencies = [
 [[package]]
 name = "steel-macros"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2095,7 +2095,7 @@ dependencies = [
 [[package]]
 name = "steel-math"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "glam",
 ]
@@ -2103,7 +2103,7 @@ dependencies = [
 [[package]]
 name = "steel-protocol"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "aes",
  "cfb8",
@@ -2145,7 +2145,7 @@ dependencies = [
 [[package]]
 name = "steel-registry"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "arc-swap",
  "bitflags",
@@ -2171,7 +2171,7 @@ dependencies = [
 [[package]]
 name = "steel-utils"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "bitflags",
  "chrono",
@@ -2207,7 +2207,7 @@ dependencies = [
 [[package]]
 name = "steel-worldgen"
 version = "0.17.2+mc26.3"
-source = "git+https://github.com/Steel-Foundation/SteelMC?rev=362d44ae11a70eec843d4b0058c4a6dfc972b740#362d44ae11a70eec843d4b0058c4a6dfc972b740"
+source = "git+https://github.com/Steel-Foundation/SteelMC?rev=09f2f713abe84d55953c127e6492db855efaa5d9#09f2f713abe84d55953c127e6492db855efaa5d9"
 dependencies = [
  "glam",
  "proc-macro2",

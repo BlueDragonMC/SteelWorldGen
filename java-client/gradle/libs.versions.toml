@@ -4,7 +4,7 @@ jvm = "25"
 # @keep Used by buildSrc and the demo module for the JUnit test suite
 junit = "6.0.1"
 shadow = "9.6.1"
-minestom = "26_3-SNAPSHOT"
+minestom = "2026.12.08a-26.4"
 
 [libraries]
 minestom = { group = "net.minestom", name = "minestom", version.ref = "minestom" }
