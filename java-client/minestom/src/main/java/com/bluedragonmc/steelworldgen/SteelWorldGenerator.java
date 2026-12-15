@@ -105,10 +105,6 @@ class SteelWorldGenerator implements Generator {
                 final Palette targetBiomes = sm.genSection().biomes();
                 targetBiomes.setAll((x, y, z) ->
                         BIOME_IDS_BY_STEEL_ID[section.biomes().get(x, y, z)]);
-
-                // Workaround for a Minestom bug where invalid biome palettes are sent, crashing the client.
-                // TODO: remove this
-                targetBiomes.optimize(Palette.Optimization.SIZE);
             } else {
                 int baseY = baseBlockY + sectionIndex * 16;
                 section.blockStates().getAllPresent((x, y, z, state) ->
