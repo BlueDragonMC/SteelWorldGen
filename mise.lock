@@ -8,51 +8,51 @@ backend = "cargo:cargo-zigbuild"
 specifiers = ["0.23.0"]
 
 [[tools.gradle]]
-version = "9.9.2"
+version = "9.9.4"
 backend = "aqua:gradle/gradle"
-specifiers = ["9.9.2"]
+specifiers = ["9.9.4"]
 
 [tools.gradle."platforms.linux-arm64"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.linux-arm64-musl"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.linux-x64"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.linux-x64-musl"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.macos-arm64"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.macos-x64"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [tools.gradle."platforms.windows-x64"]
-checksum = "sha256:971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+checksum = "sha256:b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
 checksum_source = "mise-versions"
-url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.2/gradle-9.9.2-bin.zip"
-url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/769089888"
+url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/gradle-9.9.4-bin.zip"
+url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [[tools.java]]
 version = "25.0.5.1+2.0.LTS"

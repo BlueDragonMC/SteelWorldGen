@@ -6,14 +6,14 @@ edition = "2024"
 [dependencies]
 libc = "0.2.191"
 rayon = "1.12.0"
-steel-core = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "09f2f713abe84d55953c127e6492db855efaa5d9" }
-steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "09f2f713abe84d55953c127e6492db855efaa5d9" }
-steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "09f2f713abe84d55953c127e6492db855efaa5d9" }
-steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "09f2f713abe84d55953c127e6492db855efaa5d9" }
-tokio = "1.54.1"
-toml = "1.2.2"
+steel-core = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
+steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
+steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
+steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
+tokio = "1.54.2"
+toml = "1.2.3"
 
 [build-dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-zip = "9.8.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+zip = "9.9.0"
