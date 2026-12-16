@@ -66,6 +66,19 @@ impl Dimension {
     }
 }
 
+/// How long retired chunk-request tickets are kept with no active requests before
+/// being dropped, letting the world unload its generated chunks while the context
+/// stays warm.
+const RETIRED_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Returns freed allocator memory to the OS where supported.
+pub fn trim_allocator() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 static INIT: Once = Once::new();
 
 /// Initialize global SteelMC registries and behaviors.
@@ -187,18 +200,24 @@ impl WorldgenContext {
 
         let driver_stop = Arc::new(AtomicBool::new(false));
         let driver_signal = DriverSignal::new();
+        let requests = RequestCoordinator::new(world.chunk_map.clone(), Arc::clone(&driver_signal));
         let driver = {
             let world = Arc::clone(&world);
             let driver_stop = Arc::clone(&driver_stop);
             let signal = Arc::clone(&driver_signal);
+            let requests = Arc::clone(&requests);
             std::thread::Builder::new()
                 .name("steelgen-drive".into())
                 .spawn(move || {
                     let mut tick_count = 0u64;
                     while !driver_stop.load(Ordering::Acquire) {
                         world.chunk_map.tick_game(&world, tick_count, 0, false);
+                        requests.expire_idle(RETIRED_IDLE_TIMEOUT);
                         tick_count = tick_count.wrapping_add(1);
                         if signal.idle() {
+                            if tick_count % 50 == 0 {
+                                trim_allocator();
+                            }
                             signal.wait(Duration::from_millis(100));
                         } else {
                             std::thread::sleep(Duration::from_millis(1));
@@ -207,8 +226,6 @@ impl WorldgenContext {
                 })
                 .expect("failed to spawn scheduling driver thread")
         };
-
-        let requests = RequestCoordinator::new(world.chunk_map.clone(), Arc::clone(&driver_signal));
 
         Self {
             requests,

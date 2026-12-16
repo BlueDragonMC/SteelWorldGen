@@ -21,10 +21,10 @@ use transport::{
 const REQUEST_SIZE: usize = 17;
 
 /// How long a [`WorldgenContext`] may sit unused before the sweeper evicts it.
-const CONTEXT_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const CONTEXT_IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 /// How often the sweeper thread scans for idle contexts.
-const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Map of (world seed, dimension) to (context and the time the context was last used)
 type ContextCache = Mutex<HashMap<(u64, Dimension), (Arc<WorldgenContext>, Instant)>>;
@@ -132,9 +132,13 @@ fn start_context_sweeper(cache: Arc<ContextCache>) {
                 thread::sleep(SWEEP_INTERVAL);
                 let mut cache = cache.lock().unwrap();
                 let now = Instant::now();
+                let before = cache.len();
                 cache.retain(|_, (_, last_used)| {
                     now.saturating_duration_since(*last_used) < CONTEXT_IDLE_TIMEOUT
                 });
+                if cache.len() != before {
+                    steel_provider::trim_allocator();
+                }
             }
         })
         .expect("failed to spawn context sweeper thread");

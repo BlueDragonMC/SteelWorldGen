@@ -91,6 +91,8 @@ struct Inner {
     /// `(id, region)` for every request currently in flight.
     active: Vec<(u64, Region)>,
     retired: Vec<Retired>,
+    /// When the last active request finished, while only retired handles remain.
+    idle_since: Option<Instant>,
 }
 
 /// Coordinates concurrent chunk requests, retaining tickets to avoid churn.
@@ -116,7 +118,11 @@ impl RequestCoordinator {
     pub(crate) fn request(&self, center: ChunkPos) -> Arc<ChunkHolder> {
         let region = region_of(center);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.inner.lock().unwrap().active.push((id, region));
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.active.push((id, region));
+            inner.idle_since = None;
+        }
 
         let handle = self.chunk_map.request_square(
             center,
@@ -162,13 +168,33 @@ impl RequestCoordinator {
 
         holder
     }
+
+    /// Drops retained request handles after `timeout` with no active requests.
+    /// Their ticket releases make the chunks unloadable on the driver's next ticks,
+    /// so an idle provider stops holding generated chunks while its context stays warm.
+    pub(crate) fn expire_idle(&self, timeout: Duration) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.active.is_empty() || inner.retired.is_empty() {
+            inner.idle_since = None;
+            return;
+        }
+        let now = Instant::now();
+        let Some(since) = inner.idle_since else {
+            inner.idle_since = Some(now);
+            return;
+        };
+        if now.duration_since(since) >= timeout {
+            inner.retired.clear();
+            inner.idle_since = None;
+        }
+    }
 }
 
 /// Drop retired handles that no active request can still need. While nothing is
 /// active, all retired handles are kept so a subsequent nearby request cannot
 /// race an in-progress unload.
 fn prune(inner: &mut Inner) {
-    let Inner { active, retired } = inner;
+    let Inner { active, retired, .. } = inner;
     if active.is_empty() {
         return;
     }
