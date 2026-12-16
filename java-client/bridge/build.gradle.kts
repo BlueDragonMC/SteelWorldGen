@@ -4,7 +4,7 @@ plugins {
 }
 
 dependencies {
-    runtimeOnly(project(":native"))
+    testRuntimeOnly(project(":native-steel"))
 }
 
 tasks.processResources {

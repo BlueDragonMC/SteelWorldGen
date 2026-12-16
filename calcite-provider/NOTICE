@@ -1,0 +1,19 @@
+Calcite
+Copyright (c) 2026 Aaen Studios
+
+Calcite is licensed under the MIT License (see LICENSE),
+except:
+
+- plugins/, the plugin API and sample plugins: MIT, see plugins/LICENSE.
+- site/src/app/fonts: fonts under the SIL Open Font License 1.1, with their
+  license files beside them.
+- src/java/categories.calx, src/java/names.calx and oracle/unicode/names.calx:
+  Unicode data under the Unicode License v3, as each file states.
+
+Plugins and addons that use Calcite only through its plugin API are not
+works based on Calcite, and their authors may license them however they
+like.
+
+Calcite's binaries include the Calx runtime and standard library (MIT) and
+code under the notices in THIRD_PARTY.txt: libdeflate (MIT), Żmij (MIT),
+fdlibm (Sun Microsystems' notice) and Unicode data (Unicode License v3).

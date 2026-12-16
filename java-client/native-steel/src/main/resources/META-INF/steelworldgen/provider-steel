@@ -1,0 +1,4 @@
+This marker file is present when the SteelMC world generation provider
+(steelworldgen-native-steel) is on the classpath. SteelWorldGen checks for it at
+runtime to identify the bundled provider and to fail fast if both providers are
+present.

@@ -15,18 +15,24 @@ import java.nio.file.StandardCopyOption;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Manages a steel-provider process and the socket protocol used to request chunk
- * sections from it.
+ * Manages the external world generation provider process and the socket protocol
+ * used to request chunks from it.
+ *
+ * <p>The provider executable is read from {@code /native/worldgen-provider}. Exactly one
+ * provider native artifact (either {@code steelworldgen-native-steel} or
+ * {@code steelworldgen-native-calcite}) should be on the classpath.
  *
  * <p>By default the executable is started on a temporary Unix domain socket. An
  * already-running server can instead be supplied by passing its endpoint (a Unix
  * socket path or an {@code IP:port} pair) to the constructor.
  *
- * <p>See PROTOCOL.md for a detailed description of the network protocol.
+ * <p>See {@code PROTOCOL.md} in the repository root for a detailed description of the network protocol.
  */
-public final class SteelWorldGenServer implements AutoCloseable {
-    /** JAR resource holding the steel-provider executable. */
-    public static final String BINARY_RESOURCE = "/native/steel-provider";
+public final class ProviderServer implements AutoCloseable {
+    /** JAR resource holding the provider executable. */
+    public static final String BINARY_RESOURCE = "/native/worldgen-provider";
+    /** How the provider is named in messages and thread names. */
+    private static final String PROCESS_NAME = "worldgen-provider";
 
     /** Bytes in a request: seed(8) + chunk_x(4) + chunk_z(4) + dimension(1). */
     private static final int REQUEST_BYTES = 17;
@@ -36,9 +42,9 @@ public final class SteelWorldGenServer implements AutoCloseable {
     /** Minimum time between restarts of a crashed process, to avoid crash-looping. */
     private static final long RESTART_COOLDOWN_MS = 10_000;
 
-    /** True when this instance spawned the steel-provider process and may restart it. */
+    /** True when this instance spawned the provider process and may restart it. */
     private final boolean ownsProcess;
-    /** Extracted steel-provider executable, or null when connecting to an external server. */
+    /** Extracted provider executable, or null when connecting to an external server. */
     private final Path executable;
     /** Where this client connects (a Unix domain socket or TCP address). */
     private final SocketAddress connectAddress;
@@ -53,33 +59,52 @@ public final class SteelWorldGenServer implements AutoCloseable {
     private volatile boolean closed;
 
     /**
-     * Extracts the embedded steel-provider executable and starts it on a fresh
-     * Unix socket in the system temporary directory.
+     * Extracts the embedded provider executable and starts it on a fresh Unix socket in
+     * the system temporary directory.
      *
      * @throws IOException if the executable cannot be extracted, started, or reached.
      */
-    public SteelWorldGenServer() throws IOException {
-        this(null);
+    public ProviderServer() throws IOException {
+        this(null, null);
     }
 
     /**
      * When {@code endpoint} is null or blank, behaves like the no-argument constructor:
      * the embedded executable is extracted and started on a fresh Unix socket. Otherwise
-     * the endpoint refers to an already-running steel-provider server (a Unix socket path
-     * or an {@code IP:port} pair such as {@code 0.0.0.0:4096}) that this instance connects
-     * to without starting a process; the caller owns that server's lifecycle.
+     * the endpoint refers to an already-running provider server (a Unix socket path or an
+     * {@code IP:port} pair such as {@code 0.0.0.0:4096}) that this instance connects to
+     * without starting a process; the caller owns that server's lifecycle.
      *
      * @param endpoint Unix socket path or {@code IP:port} pair of an existing server, or
      *                 null/blank to start an embedded server.
      * @throws IOException if the executable cannot be extracted, started, or reached.
      */
-    public SteelWorldGenServer(String endpoint) throws IOException {
+    public ProviderServer(String endpoint) throws IOException {
+        this(endpoint, null);
+    }
+
+    /**
+     * Starts the provider executable at {@code executable} on a fresh Unix socket instead
+     * of extracting one from the classpath. Used by tests and tools that manage binaries
+     * outside the JAR.
+     *
+     * @param executable path to the provider executable
+     * @throws IOException if the executable cannot be started or reached.
+     */
+    public ProviderServer(Path executable) throws IOException {
+        this(null, executable);
+    }
+
+    private ProviderServer(String endpoint, Path executable) throws IOException {
         if (endpoint == null || endpoint.isBlank()) {
             this.ownsProcess = true;
-            this.socketPath = Files.createTempFile("steel-provider", ".sock");
+            this.socketPath = Files.createTempFile(PROCESS_NAME, ".sock");
             this.socketPath.toFile().deleteOnExit();
             this.connectAddress = UnixDomainSocketAddress.of(this.socketPath);
-            this.executable = extractExecutable();
+            this.executable = executable != null ? executable : extractExecutable();
+            if (!Files.isRegularFile(this.executable)) {
+                throw new IOException("Provider executable not found: " + this.executable);
+            }
             this.process = spawn();
             try {
                 waitForSocket();
@@ -101,14 +126,13 @@ public final class SteelWorldGenServer implements AutoCloseable {
         this.connections = new ConnectionPool(poolSize, this::connect);
 
         if (ownsProcess) {
-            Runtime.getRuntime().addShutdownHook(new Thread(this::close, "steel-provider-shutdown"));
+            Runtime.getRuntime().addShutdownHook(new Thread(this::close, PROCESS_NAME + "-shutdown"));
         }
     }
 
     /**
-     * Requests the serialized chunk sections for the given overworld chunk,
-     * blocking until done. Shorthand for
-     * {@code requestChunk(seed, Dimension.OVERWORLD, chunkX, chunkZ)}.
+     * Requests the serialized chunk sections for the given overworld chunk, blocking until
+     * done. Shorthand for {@code requestChunk(seed, Dimension.OVERWORLD, chunkX, chunkZ)}.
      *
      * @param seed    world seed
      * @param chunkX  chunk X coordinate
@@ -121,8 +145,8 @@ public final class SteelWorldGenServer implements AutoCloseable {
     }
 
     /**
-     * Requests the serialized chunk sections for the given chunk in the given
-     * dimension, blocking until done.
+     * Requests the serialized chunk sections for the given chunk in the given dimension,
+     * blocking until done.
      *
      * @param seed      world seed
      * @param dimension dimension to generate
@@ -133,7 +157,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
      */
     public byte[] requestChunk(long seed, Dimension dimension, int chunkX, int chunkZ) throws IOException {
         if (closed) {
-            throw new IOException("steel-provider server is closed");
+            throw new IOException(PROCESS_NAME + " server is closed");
         }
         // If the request fails because an owned process died, restart it and retry once.
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -176,8 +200,8 @@ public final class SteelWorldGenServer implements AutoCloseable {
     }
 
     /**
-     * The currently managed steel-provider process, or null when connected to an
-     * external server. Package-private for tests.
+     * The currently managed provider process, or null when connected to an external
+     * server. Package-private for tests.
      */
     Process process() {
         return process;
@@ -202,7 +226,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
 
         int status = payload.getInt();
         if (status != 0) {
-            throw new IOException("steel-provider failed: " + readUtf8(payload));
+            throw new IOException(PROCESS_NAME + " failed: " + readUtf8(payload));
         }
 
         byte[] data = new byte[payload.remaining()];
@@ -218,14 +242,14 @@ public final class SteelWorldGenServer implements AutoCloseable {
     private void restart() throws IOException {
         synchronized (restartLock) {
             if (closed) {
-                throw new IOException("steel-provider server is closed");
+                throw new IOException(PROCESS_NAME + " server is closed");
             }
             if (isAlive()) {
                 return; // another thread already brought it back
             }
             long now = System.nanoTime();
             if (now - lastRestartNanos < TimeUnit.MILLISECONDS.toNanos(RESTART_COOLDOWN_MS)) {
-                throw new IOException("steel-provider process died too recently to restart");
+                throw new IOException(PROCESS_NAME + " process died too recently to restart");
             }
             lastRestartNanos = now;
             connections.closeAll();
@@ -240,7 +264,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
             }
             if (closed) {
                 stopProcess(newProcess);
-                throw new IOException("steel-provider server is closed");
+                throw new IOException(PROCESS_NAME + " server is closed");
             }
         }
     }
@@ -270,7 +294,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(STARTUP_TIMEOUT_MS);
         while (System.nanoTime() < deadline) {
             if (ownsProcess && !process.isAlive()) {
-                throw new IOException("steel-provider process exited during startup");
+                throw new IOException(PROCESS_NAME + " process exited during startup");
             }
             try (SocketChannel probe = connect()) {
                 return;
@@ -281,16 +305,15 @@ public final class SteelWorldGenServer implements AutoCloseable {
                 Thread.sleep(25);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new IOException("Interrupted while waiting for steel-provider socket", e);
+                throw new IOException("Interrupted while waiting for " + PROCESS_NAME + " socket", e);
             }
         }
-        throw new IOException("Timed out waiting for steel-provider at " + connectAddress);
+        throw new IOException("Timed out waiting for " + PROCESS_NAME + " at " + connectAddress);
     }
 
     /**
      * Returns whether the endpoint looks like a TCP {@code host:port} pair (the part after
-     * the last {@code :} is a port number) rather than a Unix socket path. This mirrors the
-     * detection in the steel-provider binary's {@code parse_endpoint}.
+     * the last {@code :} is a port number) rather than a Unix socket path.
      */
     private static boolean isTcpEndpoint(String endpoint) {
         int idx = endpoint.lastIndexOf(':');
@@ -346,16 +369,31 @@ public final class SteelWorldGenServer implements AutoCloseable {
         return UnixDomainSocketAddress.of(Path.of(endpoint));
     }
 
+    private static void ensureOneProvider() throws IOException {
+        ClassLoader loader = ProviderServer.class.getClassLoader();
+        boolean steel = loader.getResource("META-INF/steelworldgen/provider-steel") != null;
+        boolean calcite = loader.getResource("META-INF/steelworldgen/provider-calcite") != null;
+        if (steel && calcite) {
+            throw new IOException(
+                    "Both SteelMC and Calcite world generation providers are on the classpath; " +
+                            "depend on exactly one of steelworldgen-native-steel or " +
+                            "steelworldgen-native-calcite");
+        }
+    }
+
     private static Path extractExecutable() throws IOException {
-        try (InputStream in = SteelWorldGenServer.class.getResourceAsStream(BINARY_RESOURCE)) {
+        ensureOneProvider();
+        try (InputStream in = ProviderServer.class.getResourceAsStream(BINARY_RESOURCE)) {
             if (in == null) {
-                throw new IOException("steel-provider executable not found in JAR: " + BINARY_RESOURCE);
+                throw new IOException(
+                        "World generation provider executable not found in JAR: " + BINARY_RESOURCE +
+                                " (add steelworldgen-native-steel or steelworldgen-native-calcite)");
             }
-            Path temp = Files.createTempFile("steel-provider", "");
+            Path temp = Files.createTempFile(PROCESS_NAME, "");
             temp.toFile().deleteOnExit();
             Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
             if (!temp.toFile().setExecutable(true)) {
-                throw new IOException("Failed to mark steel-provider executable: " + temp);
+                throw new IOException("Failed to mark " + PROCESS_NAME + " executable: " + temp);
             }
             return temp;
         }
@@ -384,7 +422,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
         }
     }
 
-    private static void drain(InputStream in) {
+    private void drain(InputStream in) {
         Thread thread = new Thread(() -> {
             byte[] buffer = new byte[4096];
             try (InputStream stream = in) {
@@ -394,7 +432,7 @@ public final class SteelWorldGenServer implements AutoCloseable {
                 }
             } catch (IOException ignored) {
             }
-        }, "steel-provider-output");
+        }, PROCESS_NAME + "-output");
         thread.setDaemon(true);
         thread.start();
     }
@@ -405,11 +443,11 @@ public final class SteelWorldGenServer implements AutoCloseable {
         }
     }
 
-    private static void readFully(SocketChannel channel, ByteBuffer buffer) throws IOException {
+    private void readFully(SocketChannel channel, ByteBuffer buffer) throws IOException {
         while (buffer.hasRemaining()) {
             int read = channel.read(buffer);
             if (read < 0) {
-                throw new IOException("steel-provider closed the connection unexpectedly");
+                throw new IOException(PROCESS_NAME + " closed the connection unexpectedly");
             }
         }
     }

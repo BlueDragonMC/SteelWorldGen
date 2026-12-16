@@ -1,7 +1,7 @@
 package com.bluedragonmc.steelworldgen.demo;
 
 import com.bluedragonmc.steelworldgen.Dimension;
-import com.bluedragonmc.steelworldgen.SteelWorldGenProvider;
+import com.bluedragonmc.steelworldgen.WorldGenProvider;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.command.builder.Command;
 import net.minestom.server.coordinate.Pos;
@@ -23,16 +23,18 @@ public class Main {
     static void main() {
         MinecraftServer server = MinecraftServer.init();
 
+        System.out.println("World generator: " + System.getProperty("worldgen.provider", "steel"));
+
         Instance overworld = MinecraftServer.getInstanceManager().createInstanceContainer();
-        overworld.setGenerator(SteelWorldGenProvider.getGenerator(42L));
+        overworld.setGenerator(WorldGenProvider.getGenerator(42L));
         overworld.setChunkSupplier(LightingChunk::new);
 
         Instance nether = MinecraftServer.getInstanceManager().createInstanceContainer(DimensionType.THE_NETHER);
-        nether.setGenerator(SteelWorldGenProvider.getGenerator(42L, Dimension.NETHER));
+        nether.setGenerator(WorldGenProvider.getGenerator(42L, Dimension.NETHER));
         nether.setChunkSupplier(LightingChunk::new);
 
         Instance theEnd = MinecraftServer.getInstanceManager().createInstanceContainer(DimensionType.THE_END);
-        theEnd.setGenerator(SteelWorldGenProvider.getGenerator(42L, Dimension.THE_END));
+        theEnd.setGenerator(WorldGenProvider.getGenerator(42L, Dimension.THE_END));
         theEnd.setChunkSupplier(LightingChunk::new);
 
         pregenerateSpawnArea(overworld);

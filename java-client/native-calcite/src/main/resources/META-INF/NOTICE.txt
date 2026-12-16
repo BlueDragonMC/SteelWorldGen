@@ -1,0 +1,10 @@
+SteelWorldGen Calcite native provider
+
+This artifact contains a compiled executable at native/worldgen-provider. It was
+built from the SteelWorldGen Calcite provider source (calcite-provider/), which
+is licensed under the Apache License, Version 2.0, and from Calcite
+(https://github.com/ellipog/calcite), which is licensed under the MIT License.
+
+Calcite is Copyright (c) 2026 Aaen Studios. The full Calcite license text is
+included at META-INF/LICENSE-Calcite.txt, and Calcite's third-party notices are
+at META-INF/NOTICE-Calcite.txt.

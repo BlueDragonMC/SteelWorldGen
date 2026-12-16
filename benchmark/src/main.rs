@@ -1,9 +1,10 @@
 //! SteelWorldGen cold-world benchmark suite — own implementation.
 //!
-//! Orchestrates the whole benchmark: locates/buils the servers, provisions the
-//! Fabric baseline, runs the trials (Steel, Fabric, steel-provider, Minestom)
-//! with process-CPU/RSS sampling aggregated across each server's process tree,
-//! writes machine-readable results, and prints a summary.
+//! Orchestrates the whole benchmark: locates/builds the servers, provisions the
+//! Fabric baseline, runs the trials (Steel, Fabric, Calcite, steel-provider,
+//! calcite-provider, Minestom) with process-CPU/RSS sampling aggregated across
+//! each server's process tree, writes machine-readable results, and prints a
+//! summary.
 //!
 //! Licensed under Apache-2.0 — see LICENSE-Apache-2.0 at the repo root.
 //!
@@ -11,7 +12,7 @@
 //!   STEEL_REPO   path to a clean SteelMC checkout with target/release/steel
 //!                 [defaults to benchmark/.steel, populated by `mise run steel-checkout`]
 //!   FABRIC_DIR   Fabric server directory (provisioned if absent) [benchmark/.fabric-server]
-//!   PROFILE      all, steel, fabric, steel-provider, minestom, steel-minestom [all]
+//!   PROFILE      all, steel, fabric, calcite, steel-provider, calcite-provider, minestom, steel-minestom [all]
 //!   SIDE         square side in chunks [101]
 //!   RUNS         trials per server [3]
 //!   WORKERS      concurrent steel-provider callers [3x logical CPUs]
@@ -71,6 +72,8 @@ fn run() -> Result<(), String> {
     let cache = std::env::temp_dir().join("steel-benchmark-cache");
 
     let provider_bin = repo_root.join("steel-provider/target/release/bench");
+    let calcite_provider_bin = repo_root.join("calcite-provider/target/release/calcite-provider");
+    let calcite_server_bin = repo_root.join("calcite-provider/target/release/calcite");
     let demo_jar = repo_root.join("java-client/demo/build/libs/demo-all.jar");
 
     let opts = Options {
@@ -78,6 +81,8 @@ fn run() -> Result<(), String> {
         fabric: fabric_dir.clone(),
         minestom: demo_jar.clone(),
         steel_provider: provider_bin.clone(),
+        calcite_provider: calcite_provider_bin.clone(),
+        calcite_server: calcite_server_bin.clone(),
         output: output.clone(),
         runs,
         side,
@@ -90,6 +95,14 @@ fn run() -> Result<(), String> {
 
     println!("==> Building steel-provider + demo (release)");
     util::run_inherit(&repo_root, "mise", &["run", "build", "--release"])?;
+    if profile.uses_calcite_provider() {
+        println!("==> Building calcite-provider (release)");
+        util::run_inherit(&repo_root, "mise", &["run", "compile-calcite", "--release"])?;
+    }
+    if profile.uses_calcite_server() {
+        println!("==> Building Calcite server (release)");
+        util::run_inherit(&repo_root, "mise", &["run", "compile-calcite-server", "--release"])?;
+    }
 
     if profile.uses_fabric() {
         println!(
@@ -99,15 +112,25 @@ fn run() -> Result<(), String> {
         provision::provision(&fabric_dir)?;
     }
 
-    for (name, path) in [
-        ("Steel binary", steel_repo.join("target/release/steel")),
-        ("steel-provider bench binary", provider_bin.clone()),
-        ("demo jar", demo_jar.clone()),
+    for (name, path, required) in [
+        ("Steel binary", steel_repo.join("target/release/steel"), true),
+        ("steel-provider bench binary", provider_bin.clone(), true),
+        ("demo jar", demo_jar.clone(), profile.uses_demo()),
+        (
+            "calcite-provider binary",
+            calcite_provider_bin.clone(),
+            profile.uses_calcite_provider(),
+        ),
+        (
+            "Calcite server binary",
+            calcite_server_bin.clone(),
+            profile.uses_calcite_server(),
+        ),
     ] {
+        if !required {
+            continue;
+        }
         if !path.exists() {
-            if name == "demo jar" && !profile.uses_demo() {
-                continue;
-            }
             return Err(format!(
                 "Missing {name} at {} — cannot benchmark.",
                 path.display()
@@ -118,6 +141,9 @@ fn run() -> Result<(), String> {
     let mut metadata = build_metadata(&opts, &steel_repo)?;
     metadata["minestom_jar_sha512"] = json!(util::file_sha512(&demo_jar).ok());
     metadata["steel_provider_binary_sha512"] = json!(util::file_sha512(&provider_bin).ok());
+    metadata["calcite_provider_binary_sha512"] =
+        json!(util::file_sha512(&calcite_provider_bin).ok());
+    metadata["calcite_server_binary_sha512"] = json!(util::file_sha512(&calcite_server_bin).ok());
 
     let mods = if profile.uses_fabric() {
         provision::benchmark_mods(&opts.cache)?
@@ -198,6 +224,11 @@ fn build_metadata(opts: &Options, steel_repo: &Path) -> Result<Value, String> {
     let metadata = json!({
         "created_at": util::utc_iso(),
         "minecraft": GAME_VERSION,
+        "calcite_version": fs::read_to_string(
+            util::repo_root().join("calcite-provider/CALCITE_VERSION"),
+        )
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default(),
         "seed": DEFAULT_SEED_ENV,
         "side_chunks": opts.side,
         "target_chunks": opts.side * opts.side,
@@ -260,7 +291,9 @@ fn print_summary(output: &Path) -> Result<(), String> {
     let names = [
         ("steel", "Steel"),
         ("fabric", "Fabric (vanilla baseline)"),
+        ("calcite", "Calcite server"),
         ("steel-provider", "steel-provider (native)"),
+        ("calcite-provider", "calcite-provider (native)"),
         ("minestom", "Minestom interop"),
     ];
     let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;

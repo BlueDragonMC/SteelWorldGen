@@ -11,6 +11,7 @@ dependencies {
     api(project(":bridge"))
     compileOnly(libs.minestom)
     testImplementation(libs.minestom)
+    testRuntimeOnly(project(":native-steel"))
 }
 
 // Resolves the `net.minestom:data` jars that steel-provider's build script reads

@@ -20,22 +20,23 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-class SteelWorldGenerator implements Generator {
+class ProviderWorldGenerator implements Generator {
     private final long seed;
     private final Dimension dimension;
-    private final SteelWorldGenServer server;
+    private final ProviderServer server;
 
     /**
-     * Maps SteelMC biome registry IDs to Minestom biome registry keys.
+     * Maps the biome IDs on the wire to Minestom biome registry keys. Both providers send the
+     * alphabetical rank of each biome's key, while Minestom uses its own registry order.
      */
-    private static final RegistryKey<Biome>[] BIOMES_BY_STEEL_ID = buildBiomeMapping();
+    private static final RegistryKey<Biome>[] BIOMES_BY_WIRE_ID = buildBiomeMapping();
 
     /**
-     * SteelMC biome registry IDs mapped to Minestom biome registry IDs.
-     * Built alongside {@link #BIOMES_BY_STEEL_ID}; see that field for the
+     * Wire biome IDs mapped to Minestom biome registry IDs.
+     * Built alongside {@link #BIOMES_BY_WIRE_ID}; see that field for the
      * rationale behind the ordering.
      */
-    private static final int[] BIOME_IDS_BY_STEEL_ID = buildBiomeIdMapping();
+    private static final int[] BIOME_IDS_BY_WIRE_ID = buildBiomeIdMapping();
 
     private static final NetworkBuffer.Type<ChunkData.Section> SECTION_SERIALIZER =
             ChunkData.Section.networkType(MinecraftServer.getBiomeRegistry().size());
@@ -54,7 +55,7 @@ class SteelWorldGenerator implements Generator {
 
     private static int[] buildBiomeIdMapping() {
         DynamicRegistry<Biome> registry = MinecraftServer.getBiomeRegistry();
-        RegistryKey<Biome>[] keys = BIOMES_BY_STEEL_ID;
+        RegistryKey<Biome>[] keys = BIOMES_BY_WIRE_ID;
         int[] ids = new int[keys.length];
         for (int i = 0; i < keys.length; i++) {
             ids[i] = registry.getId(keys[i]);
@@ -62,7 +63,7 @@ class SteelWorldGenerator implements Generator {
         return ids;
     }
 
-    SteelWorldGenerator(long seed, Dimension dimension, SteelWorldGenServer server) {
+    ProviderWorldGenerator(long seed, Dimension dimension, ProviderServer server) {
         this.seed = seed;
         this.dimension = dimension;
         this.server = server;
@@ -104,7 +105,7 @@ class SteelWorldGenerator implements Generator {
                 sm.genSection().blocks().copyFrom(section.blockStates());
                 final Palette targetBiomes = sm.genSection().biomes();
                 targetBiomes.setAll((x, y, z) ->
-                        BIOME_IDS_BY_STEEL_ID[section.biomes().get(x, y, z)]);
+                        BIOME_IDS_BY_WIRE_ID[section.biomes().get(x, y, z)]);
             } else {
                 int baseY = baseBlockY + sectionIndex * 16;
                 section.blockStates().getAllPresent((x, y, z, state) ->
@@ -116,7 +117,7 @@ class SteelWorldGenerator implements Generator {
                 section.biomes().getAll((x, y, z, biome) ->
                         unit.modifier().setBiome(
                                 x + blockX, baseY + y, z + blockZ,
-                                BIOMES_BY_STEEL_ID[biome]
+                                BIOMES_BY_WIRE_ID[biome]
                         )
                 );
             }

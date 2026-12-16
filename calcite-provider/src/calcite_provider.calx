@@ -1,0 +1,635 @@
+/// Calcite's world generation, exposed as a standalone server using the the protocol in PROTOCOL.md.
+module calcite_provider
+
+import nbt.tag.{Tag}
+import pack.data.{Data}
+import pack.pin.{jar_version}
+import pack.vanilla.{vanilla_data, vanilla_only}
+import registry.load.{load_registries}
+import registry.registries.{Registries}
+import server.log.{Entry}
+import server.play.{block_states, gen_setup}
+import storage.world_gen.{WorldGenSettings}
+import std.bytes.{i32_be, i64_be, put_u32_be}
+import std.env.{args, variable}
+import std.fs.{make_dir_all, read, remove_file}
+import std.io.{flush}
+import std.net.{Conn, Event, Net, Waker}
+import std.process.{memory, processors}
+import std.thread.{Task, sleep}
+import std.time.{Instant}
+import std.zip.{Zip}
+import worldgen.generator.{GenSetup, Job, Made, Worker}
+import worldgen.references.{chunk_key}
+import worldgen.scheduler.{Saved, Scheduler}
+
+/// Bytes in a request: seed(8) + chunk_x(4) + chunk_z(4) + dimension(1).
+const REQUEST_BYTES: usize = 17
+
+/// How long a worker that is handed nothing keeps its copy of the generator's worker, and what
+/// it cached, before letting it go. The next job copies the base again.
+const KEEP_COPY_NANOS: u64 = 2_000_000_000
+
+extern "C" fn cx_alloc_idle()
+
+/// What one connection has read and not yet turned into requests.
+struct Reader {
+    bytes: List<u8> = List<u8>()
+    at: usize = 0
+}
+
+/// A request, as the protocol writes it.
+struct Request {
+    seed: i64
+    x: i32
+    z: i32
+    dimension: u8
+}
+
+/// The data and registries every generator is made from.
+struct Source {
+    bytes: List<u8>
+    registries: Registries
+}
+
+/// A chunk asked for, which a service answers with `Reply`.
+struct Ask {
+    id: u64
+    x: i32
+    z: i32
+}
+
+/// What a worker or the event loop tells its service.
+enum ServiceEvent {
+    Ask(Ask)
+    JobDone(usize, Made)
+}
+
+/// A chunk's sections, or the reason there are none.
+struct Reply {
+    id: u64
+    status: u32
+    data: List<u8>
+}
+
+/// One job handed to a worker.
+struct JobGiven {
+    job: Job
+}
+
+fn parse_request(bytes: List<u8>, at: usize) -> Request {
+    return Request {
+        seed: i64_be(bytes, at),
+        x: i32_be(bytes, at + 8),
+        z: i32_be(bytes, at + 12),
+        dimension: bytes[at + 16],
+    }
+}
+
+/// The dimension a request names, or none for a byte the protocol doesn't have.
+fn dimension_id(dimension: u8) -> String? {
+    return match dimension {
+        0 => some(String("minecraft:overworld")),
+        1 => some(String("minecraft:the_nether")),
+        2 => some(String("minecraft:the_end")),
+        _ => none,
+    }
+}
+
+/// The bottom of the dimension's world, its height, and whether it has sky light.
+fn dimension_shape(id: String) -> (i32, i32, bool) {
+    if id == "minecraft:the_nether" or id == "minecraft:the_end" {
+        return (0, 256, false)
+    }
+    return (-64, 384, true)
+}
+
+/// The data archive Calcite reads vanilla from. CALCITE_DATA names it directly; otherwise it's
+/// kept in CALCITE_CACHE, or in the user's cache directory, as Calcite's server keeps it.
+fn data_file() -> String {
+    if let given = variable("CALCITE_DATA") {
+        if not given.is_empty() {
+            return given
+        }
+    }
+    let cache = match variable("CALCITE_CACHE") {
+        some(given) => given,
+        none => {
+            let home = match variable("HOME") {
+                some(h) => h,
+                none => variable("USERPROFILE") ?? String("."),
+            }
+            "{home}/.cache/calcite-worldgen"
+        },
+    }
+    match make_dir_all(cache) {
+        ok => {},
+        err(_) => {},
+    }
+    return "{cache}/vanilla-{jar_version()}.data"
+}
+
+/// Loads vanilla's data and the registries from the archive at `path`, reading or downloading it
+/// as Calcite's server does. The lines Calcite logs are passed to `out`.
+fn load_data(path: String, out: mut List<Entry>) -> (List<u8>, Registries) ! String {
+    let zip = try vanilla_data(path.copy(), mut out)
+    let resources = vanilla_only(zip)
+    let registries = load_registries(resources, none, mut out) ?? { fail String("the registries didn't load") }
+    let bytes = match read(path) {
+        ok(b) => b,
+        err(e) => fail "couldn't read {path}: {e}",
+    }
+    return (bytes, registries)
+}
+
+/// How many generation workers to run. CALCITE_WORKERS overrides the machine's processors, which
+/// is what the server does.
+fn worker_count() -> usize {
+    if let given = variable("CALCITE_WORKERS") {
+        if let n = usize.parse(given) {
+            if n > 0 {
+                return n
+            }
+        }
+    }
+    return usize(unsafe { processors() }).max(1).min(32usize)
+}
+
+/// The setup of the dimension `id`, from the world's data, at `seed`.
+fn setup_for(seed: i64, id: String, source: Shared<Source>) -> GenSetup ! String {
+    let settings = WorldGenSettings.new_world(seed, true, String("minecraft:normal"))
+    if not settings.dimensions.contains(id.copy()) {
+        fail "the world has no dimension {id}"
+    }
+    let Tag.Compound(stem) = settings.dimensions[id.copy()] else fail "dimension {id} isn't a compound"
+    if not stem.contains(String("generator")) {
+        fail "dimension {id} has no generator"
+    }
+    let Tag.Compound(generator) = stem[String("generator")] else fail "dimension {id}'s generator isn't a compound"
+    let settings_id = match generator[String("settings")] {
+        Tag.Str(s) => s.copy(),
+        _ => fail "dimension {id}'s generator has no noise settings",
+    }
+    let biome_source = match generator[String("biome_source")] {
+        Tag.Compound(_) => generator[String("biome_source")].to_json(),
+        _ => fail "dimension {id}'s generator has no biome source",
+    }
+    let table = try block_states(source.value.registries.copy())
+    var setup = try gen_setup(source.value.registries.copy(), table, settings_id, seed)
+    setup.source = some(biome_source)
+    let (min_y, height, sky_light) = dimension_shape(id)
+    setup.min_y = min_y
+    setup.height = height
+    setup.sky_light = sky_light
+    setup.dimension = id.copy()
+    return setup
+}
+
+/// Writes a framed response: u32 payload length, u32 status, then `data`.
+fn send(net: Net, c: Conn, status: u32, data: List<u8>) {
+    var out = List<u8>()
+    put_u32_be(mut out, u32.wrap(4usize + data.len()))
+    put_u32_be(mut out, status)
+    for b in data {
+        out.push(b)
+    }
+    net.write(c, out)
+}
+
+fn send_error(net: Net, c: Conn, message: String) {
+    send(net, c, 1u32, message.to_bytes())
+}
+
+/// The process's resident memory, in MiB.
+fn rss_mib() -> f64 {
+    return f64.nearest(unsafe { memory() }) / 1048576.0
+}
+
+/// Gives every request waiting for the chunk at `x`, `z` the chunk's sections, and says how many
+/// chunks it took.
+fn drain_finished(s: mut Scheduler, pending: mut Map<i64, List<Ask>>, replies: mut Sender<Reply>, waker: Waker) -> usize {
+    var done: usize = 0
+    while let (x, z, chunk, _) = s.take_finished() {
+        done += 1
+        if let asks = pending.remove(chunk_key(x, z)) {
+            let data = chunk.chunk_data().sections
+            for ask in asks {
+                replies.send(Reply { id: ask.id, status: 0u32, data: data.copy() })
+            }
+            waker.wake()
+        }
+    }
+    return done
+}
+
+/// Tells every request this service gets why it can't generate, and keeps answering so the
+/// event loop can keep routing new requests to it.
+fn fail_queued(events: mut Receiver<ServiceEvent>, replies: mut Sender<Reply>, waker: Waker, message: String) {
+    loop {
+        let event = events.wait() else return
+        if let ServiceEvent.Ask(ask) = event {
+            replies.send(Reply { id: ask.id, status: 1u32, data: message.copy().to_bytes() })
+            waker.wake()
+        }
+    }
+}
+
+/// One generation worker: it takes jobs from its queue, runs them on its own copy of the worker,
+/// and hands the result back to the scheduler.
+struct GenWorker {
+    id: usize
+    base: Shared<Worker>
+    jobs: Receiver<JobGiven>
+    out: Sender<ServiceEvent>
+}
+
+impl Task for GenWorker {
+    fn run(own self) {
+        let GenWorker { id: id, base: base, jobs: taken, out: sender } = self
+        var jobs = taken
+        var out = sender
+        var held: Worker? = none
+        loop {
+            var given: JobGiven? = none
+            if held == none {
+                given = jobs.wait()
+            } else {
+                given = unsafe { jobs.wait_for(KEEP_COPY_NANOS) }
+                if given == none {
+                    held = none
+                    unsafe { cx_alloc_idle() }
+                    given = jobs.wait()
+                }
+            }
+            let handed = given else return
+            var worker = match held.take() {
+                some(w) => w,
+                none => base.value.copy(),
+            }
+            let made = worker.run(handed.job)
+            out.send(ServiceEvent.JobDone(id, made))
+            held = some(worker)
+        }
+    }
+}
+
+/// One (seed, dimension): a scheduler and its workers. Requests arrive on `events`, and finished
+/// chunks leave through `replies` to the provider's event loop.
+struct Service {
+    seed: i64
+    dimension: i32
+    source: Shared<Source>
+    events: Receiver<ServiceEvent>
+    replies: Sender<Reply>
+    waker: Waker
+}
+
+impl Task for Service {
+    fn run(own self) {
+        let Service { seed: seed, dimension: dimension, source: source, events: taken, replies: given_replies, waker: waker } = self
+        var events = taken
+        var replies = given_replies
+        let out = events.sender()
+        let id = match dimension_id(u8.wrap(dimension)) {
+            some(id) => id,
+            none => {
+                fail_queued(mut events, mut replies, waker, "unknown dimension {dimension}")
+                return
+            },
+        }
+        let setup = match setup_for(seed, id.copy(), source.copy()) {
+            ok(s) => s,
+            err(message) => {
+                fail_queued(mut events, mut replies, waker, message)
+                return
+            },
+        }
+        let data = match Zip.walk(source.value.bytes.copy()) {
+            ok(zip) => Data.of_zip(zip),
+            err(message) => {
+                fail_queued(mut events, mut replies, waker, message)
+                return
+            },
+        }
+        let engine = match Worker.new(data, setup) {
+            ok(w) => w,
+            err(message) => {
+                fail_queued(mut events, mut replies, waker, message)
+                return
+            },
+        }
+        var s = Scheduler.new(engine.structures(), engine.ring_searches())
+        s.set_level(engine.level())
+        s.set_blend_tables(engine.blend_tables())
+        s.set_retained(engine.retained_biomes())
+        let base = Shared(engine)
+
+        var idle = List<usize>()
+        var tasks = List<Sender<JobGiven>>()
+        let count = worker_count()
+        for i in 0..count {
+            let jobs = Receiver<JobGiven>()
+            tasks.push(jobs.sender())
+            idle.push(i)
+            _ = unsafe { Thread.spawn(GenWorker { id: i, base: base.copy(), jobs: jobs, out: out.share() }) }
+        }
+        eprintln("calcite-provider: seed {seed} {id} workers {count} rss {rss_mib():.1} MiB")
+        var pending: Map<i64, List<Ask>> = Map<i64, List<Ask>>()
+        let stats_every = match variable("CALCITE_STATS") {
+            some(given) => usize.parse(given) ?? 0usize,
+            none => 0usize,
+        }
+        var next_stats = stats_every
+        var served: usize = 0
+        var last_renew: usize = 0
+        loop {
+            served += drain_finished(mut s, mut pending, mut replies, waker)
+            if stats_every > 0 and served >= next_stats {
+                eprintln("calcite-provider: chunks {served} rss {rss_mib():.1} MiB {s.counts()}")
+                next_stats += stats_every
+            }
+            // When nothing is asked for and no worker has a job, start again from a fresh
+            // scheduler, as Calcite's server does when it settles: what's kept for chunks that
+            // are done is dropped, and the next request rebuilds what it needs.
+            if served >= last_renew + 512 and pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0 {
+                let before = rss_mib()
+                s = s.renewed()
+                last_renew = served
+                if stats_every > 0 {
+                    eprintln("calcite-provider: renewed rss {before:.1} -> {rss_mib():.1} MiB {s.counts()}")
+                }
+            }
+            while not idle.is_empty() {
+                if let at = s.next_peek() {
+                    let (px, pz) = at
+                    s.peeked_old(px, pz, Saved.Nothing, none, none)
+                    continue
+                }
+                if let at = s.next_read() {
+                    let (rx, rz) = at
+                    s.read_whole(rx, rz, none)
+                    continue
+                }
+                if let job = s.next() {
+                    if let slot = idle.pop() {
+                        tasks[slot].send(JobGiven { job: job })
+                        continue
+                    }
+                }
+                if s.release_one() {
+                    continue
+                }
+                break
+            }
+            let event = events.wait() else return
+            match event {
+                ServiceEvent.Ask(ask) => {
+                    if let asks = mut pending.find(chunk_key(ask.x, ask.z)) {
+                        asks.push(ask)
+                    } else {
+                        pending.insert(chunk_key(ask.x, ask.z), [ask])
+                    }
+                    s.want(ask.x, ask.z)
+                },
+                ServiceEvent.JobDone(worker_id, made) => {
+                    s.take(made)
+                    idle.push(worker_id)
+                },
+            }
+        }
+    }
+}
+
+fn endpoint(text: String) -> (String, u16)? {
+    let at = match text.find_last(":") {
+        some(a) => a,
+        none => return none,
+    }
+    if at == 0 or at + 1 >= text.len() {
+        return none
+    }
+    let port_text = text[at + 1..]
+    for c in port_text.chars() {
+        if c < '0' or c > '9' {
+            return none
+        }
+    }
+    let port = u16.parse(port_text) ?? { return none }
+    return some((text[..at], port))
+}
+
+/// Runs the provider's chunk generation directly, one square around chunk (0, 0), as the
+/// benchmark harness measures steel-provider and the full servers. Env: PREGEN_SIZE, BENCH_SEED,
+/// CALCITE_WORKERS.
+fn run_benchmark() ! String {
+    let side = i32.parse(variable("PREGEN_SIZE") ?? String("101")) else fail "PREGEN_SIZE must be an integer"
+    if side < 1 or side % 2 == 0 {
+        fail "PREGEN_SIZE must be a positive odd integer"
+    }
+    let seed = i64.parse(variable("BENCH_SEED") ?? String("8500081009970950196")) else fail "BENCH_SEED must be an integer"
+
+    let path = data_file()
+    var logs = List<Entry>()
+    let (bytes, registries) = try load_data(path.copy(), mut logs)
+    let source = Shared(Source { bytes: bytes, registries: registries })
+    let setup = try setup_for(seed, String("minecraft:overworld"), source.copy())
+    let data = match Zip.walk(source.value.bytes.copy()) {
+        ok(zip) => Data.of_zip(zip),
+        err(message) => fail message,
+    }
+    let engine = match Worker.new(data, setup) {
+        ok(w) => w,
+        err(message) => fail message,
+    }
+    var s = Scheduler.new(engine.structures(), engine.ring_searches())
+    s.set_level(engine.level())
+    s.set_blend_tables(engine.blend_tables())
+    s.set_retained(engine.retained_biomes())
+    let base = Shared(engine)
+
+    var events = Receiver<ServiceEvent>()
+    let out = events.sender()
+    var idle = List<usize>()
+    var tasks = List<Sender<JobGiven>>()
+    let count = worker_count()
+    for i in 0..count {
+        let jobs = Receiver<JobGiven>()
+        tasks.push(jobs.sender())
+        idle.push(i)
+        _ = unsafe { Thread.spawn(GenWorker { id: i, base: base.copy(), jobs: jobs, out: out.share() }) }
+    }
+
+    let half = side / 2
+    let total = usize.wrap(side) * usize.wrap(side)
+    println("Preparing spawn area: {total} chunks ({side}x{side}) around chunk (0, 0)")
+    println("[calcite-provider] {total} chunks, {count} workers")
+    flush()
+    let started = unsafe { Instant.now() }
+    for dz in 0..side {
+        let z = dz - half
+        for dx in 0..side {
+            let x = dx - half
+            s.want(x, z)
+        }
+    }
+
+    var done = 0usize
+    while done < total {
+        while let (x, z, chunk, _) = s.take_finished() {
+            let sections = chunk.chunk_data().sections
+            if sections.is_empty() {
+                fail "chunk ({x},{z}) must generate sections"
+            }
+            done += 1
+        }
+        if done >= total {
+            break
+        }
+        while not idle.is_empty() {
+            if let at = s.next_peek() {
+                let (px, pz) = at
+                s.peeked_old(px, pz, Saved.Nothing, none, none)
+                continue
+            }
+            if let at = s.next_read() {
+                let (rx, rz) = at
+                s.read_whole(rx, rz, none)
+                continue
+            }
+            if let job = s.next() {
+                if let slot = idle.pop() {
+                    tasks[slot].send(JobGiven { job: job })
+                    continue
+                }
+            }
+            if s.release_one() {
+                continue
+            }
+            break
+        }
+        if done >= total {
+            break
+        }
+        let event = events.wait() else { fail "world generation workers stopped" }
+        match event {
+            ServiceEvent.JobDone(worker_id, made) => {
+                s.take(made)
+                idle.push(worker_id)
+            },
+            ServiceEvent.Ask(_) => {},
+        }
+    }
+
+    let elapsed = unsafe { Instant.now() }.secs_since(started)
+    let rate = f64.nearest(total) / elapsed
+    println("Spawn area prepared: {total} chunks in {elapsed:.2}s ({rate:.1} chunks/s)")
+    flush()
+    // Stay alive until the harness samples the process and sends SIGKILL.
+    loop {
+        unsafe { sleep(1_000_000_000) }
+    }
+}
+
+pub fn main() ! String {
+    let arguments = args()
+    if arguments.is_empty() {
+        fail "calcite-provider needs an endpoint or --fetch-data [path]"
+    }
+    if arguments[0] == "--bench" {
+        try run_benchmark()
+        return
+    }
+    if arguments[0] == "--fetch-data" {
+        let path = if arguments.len() > 1 { arguments[1].copy() } else { data_file() }
+        var logs = List<Entry>()
+        _ = try vanilla_data(path.copy(), mut logs)
+        for e in logs {
+            eprintln("{e.message}")
+        }
+        eprintln("calcite-provider: vanilla data ready at {path}")
+        return
+    }
+    let target = arguments[0].copy()
+    let path = data_file()
+    var logs = List<Entry>()
+    let (bytes, registries) = try load_data(path.copy(), mut logs)
+    let source = Shared(Source { bytes: bytes, registries: registries })
+    let net = Net.new()!
+    let waker = net.waker()!
+    match endpoint(target.copy()) {
+        some((host, port)) => {
+            _ = net.listen(host, port)!
+        },
+        none => {
+            match remove_file(target.copy()) {
+                ok => {},
+                err(_) => {},
+            }
+            net.listen_local(target.copy())!
+        },
+    }
+    println("calcite-provider: listening on {target}")
+
+    var events = List<Event>()
+    var readers: Map<usize, Reader> = Map<usize, Reader>()
+    var services: Map<String, Sender<ServiceEvent>> = Map<String, Sender<ServiceEvent>>()
+    var pending: Map<u64, Conn> = Map<u64, Conn>()
+    var next_id: u64 = 1
+    var replies = Receiver<Reply>()
+    let reply_sender = replies.sender()
+    loop {
+        events = List<Event>()
+        net.poll(-1, mut events)
+        for event in events {
+            match event {
+                Accepted(c) => {
+                    readers.insert(c.slot(), Reader {})
+                },
+                Received(c) => {
+                    var reader = readers.remove(c.slot()) ?? Reader {}
+                    _ = net.read(c, mut reader.bytes)
+                    while reader.bytes.len() - reader.at >= REQUEST_BYTES {
+                        let request = parse_request(reader.bytes, reader.at)
+                        reader.at += REQUEST_BYTES
+                        let id = match dimension_id(request.dimension) {
+                            some(id) => id,
+                            none => {
+                                send_error(net, c, "unknown dimension byte {request.dimension}")
+                                continue
+                            },
+                        }
+                        let key = "{request.seed}:{id}"
+                        let ask = Ask { id: next_id, x: request.x, z: request.z }
+                        next_id += 1
+                        pending.insert(ask.id, c)
+                        if let service = mut services.find(key.copy()) {
+                            service.send(ServiceEvent.Ask(ask))
+                        } else {
+                            let service_events = Receiver<ServiceEvent>()
+                            var service_sender = service_events.sender()
+                            services.insert(key.copy(), service_sender.copy())
+                            _ = unsafe { Thread.spawn(Service { seed: request.seed, dimension: i32(request.dimension), source: source.copy(), events: service_events, replies: reply_sender.share(), waker: waker }) }
+                            service_sender.send(ServiceEvent.Ask(ask))
+                        }
+                    }
+                    if reader.at == reader.bytes.len() {
+                        reader.bytes = List<u8>()
+                        reader.at = 0
+                    }
+                    readers.insert(c.slot(), reader)
+                },
+                Closed(c) => {
+                    _ = readers.remove(c.slot())
+                },
+                Woken => {},
+                _ => {},
+            }
+        }
+        while let reply = replies.next() {
+            if let conn = pending.remove(reply.id) {
+                send(net, conn, reply.status, reply.data)
+            }
+        }
+        net.flush()
+    }
+}

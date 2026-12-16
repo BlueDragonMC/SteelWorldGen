@@ -12,9 +12,17 @@ repositories {
     }
 }
 
+val worldgenProvider = ((findProperty("worldgenProvider") as String?) ?: "steel").lowercase()
+
 dependencies {
     implementation(libs.minestom)
     implementation(project(":minestom"))
+
+    if (worldgenProvider == "calcite") {
+        runtimeOnly(project(":native-calcite"))
+    } else {
+        runtimeOnly(project(":native-steel"))
+    }
 }
 
 testing {
@@ -50,4 +58,5 @@ application {
 
 tasks.run {
     jvmArgs("-Dminestom.chunk-view-distance=16")
+    systemProperty("worldgen.provider", worldgenProvider)
 }

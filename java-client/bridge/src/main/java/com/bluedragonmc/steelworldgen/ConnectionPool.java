@@ -45,7 +45,7 @@ final class ConnectionPool {
             permits.acquire();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while waiting for a steel-provider connection", e);
+            throw new IOException("Interrupted while waiting for a world generation provider connection", e);
         }
 
         try {

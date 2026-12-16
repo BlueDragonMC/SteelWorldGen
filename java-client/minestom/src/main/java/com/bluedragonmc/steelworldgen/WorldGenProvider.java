@@ -2,47 +2,43 @@ package com.bluedragonmc.steelworldgen;
 
 import net.minestom.server.instance.generator.Generator;
 
-public class SteelWorldGenProvider {
+/**
+ * Starts and manages the external world generation provider process.
+ *
+ * <p>The provider is chosen by the runtime dependency: add either
+ * {@code steelworldgen-native-steel} for SteelMC or
+ * {@code steelworldgen-native-calcite} for Calcite.
+ */
+public final class WorldGenProvider {
 
     private static final Object lock = new Object();
-    private static SteelWorldGenServer server;
+    private static ProviderServer server;
 
     public static void startServer() {
         synchronized (lock) {
             if (server == null) {
                 try {
-                    server = new SteelWorldGenServer();
+                    server = new ProviderServer();
                 } catch (Exception e) {
-                    throw new RuntimeException("Failed to start steel-provider server", e);
+                    throw new RuntimeException("Failed to start world generation provider", e);
                 }
             }
         }
     }
 
+    /**
+     * Connects to an already-running provider at {@code endpoint}, a Unix socket path or
+     * an {@code IP:port} pair, instead of starting the embedded executable.
+     */
     public static void useServer(String endpoint) {
         synchronized (lock) {
             closeServer();
             try {
-                server = new SteelWorldGenServer(endpoint);
+                server = new ProviderServer(endpoint);
             } catch (Exception e) {
                 throw new RuntimeException(
-                        "Failed to connect to steel-provider server at " + endpoint, e);
+                        "Failed to connect to world generation provider at " + endpoint, e);
             }
-        }
-    }
-
-    /**
-     * Registers an existing {@link SteelWorldGenServer}. Ownership transfers to
-     * this provider, which closes it when {@link #closeServer()} is called.
-     *
-     * <p>Replaces any previously registered server, closing it first.
-     *
-     * @param server the server to use
-     */
-    public static void setServer(SteelWorldGenServer server) {
-        synchronized (lock) {
-            closeServer();
-            SteelWorldGenProvider.server = server;
         }
     }
 
@@ -59,7 +55,15 @@ public class SteelWorldGenProvider {
      */
     public static Generator getGenerator(long seed, Dimension dimension) {
         startServer();
-        return new SteelWorldGenerator(seed, dimension, server);
+        return new ProviderWorldGenerator(seed, dimension, server);
+    }
+
+    /**
+     * Returns a chunk generator backed by an explicit provider server rather than the
+     * shared process this class manages.
+     */
+    public static Generator getGenerator(ProviderServer server, long seed, Dimension dimension) {
+        return new ProviderWorldGenerator(seed, dimension, server);
     }
 
     public static void closeServer() {

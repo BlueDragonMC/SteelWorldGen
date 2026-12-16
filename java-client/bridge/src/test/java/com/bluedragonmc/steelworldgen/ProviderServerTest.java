@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class SteelWorldGenServerTest {
+class ProviderServerTest {
     @Test void connectsToExternalServer() throws Exception {
         Path executable = extractTestBinary();
         int port;
@@ -23,7 +23,7 @@ class SteelWorldGenServerTest {
         Process process = new ProcessBuilder(executable.toString(), "127.0.0.1:" + port).start();
         drain(process);
         try {
-            try (SteelWorldGenServer server = new SteelWorldGenServer("127.0.0.1:" + port)) {
+            try (ProviderServer server = new ProviderServer("127.0.0.1:" + port)) {
                 byte[] chunk = server.requestChunk(42, 0, 0);
                 assertTrue(chunk.length > 0, "chunk sections requested over TCP must not be empty");
             }
@@ -34,7 +34,7 @@ class SteelWorldGenServerTest {
     }
 
     @Test void requestsChunksForAllDimensions() throws Exception {
-        try (SteelWorldGenServer server = new SteelWorldGenServer()) {
+        try (ProviderServer server = new ProviderServer()) {
             byte[] overworld = server.requestChunk(42, 0, 0);
             assertTrue(overworld.length > 0, "overworld chunk sections must not be empty");
 
@@ -47,7 +47,7 @@ class SteelWorldGenServerTest {
     }
 
     @Test void restartsOwnedProcessAfterCrash() throws Exception {
-        try (SteelWorldGenServer server = new SteelWorldGenServer()) {
+        try (ProviderServer server = new ProviderServer()) {
             byte[] before = server.requestChunk(42, 0, 0);
             assertTrue(before.length > 0, "server must generate chunks before the crash");
 
@@ -62,11 +62,11 @@ class SteelWorldGenServerTest {
     }
 
     private static Path extractTestBinary() throws IOException {
-        try (InputStream in = SteelWorldGenServer.class.getResourceAsStream(SteelWorldGenServer.BINARY_RESOURCE)) {
+        try (InputStream in = ProviderServer.class.getResourceAsStream(ProviderServer.BINARY_RESOURCE)) {
             if (in == null) {
-                throw new IOException("steel-provider executable not found in test classpath");
+                throw new IOException("provider executable not found in test classpath");
             }
-            Path temp = Files.createTempFile("steel-provider-test", "");
+            Path temp = Files.createTempFile("worldgen-provider-test", "");
             Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
             temp.toFile().setExecutable(true);
             return temp;

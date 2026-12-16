@@ -1,6 +1,6 @@
 package com.bluedragonmc.steelworldgen.demo;
 
-import com.bluedragonmc.steelworldgen.SteelWorldGenProvider;
+import com.bluedragonmc.steelworldgen.WorldGenProvider;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.instance.Chunk;
 import net.minestom.server.instance.Instance;
@@ -39,12 +39,13 @@ public class Bench {
 
         MinecraftServer.init();
         Instance instance = MinecraftServer.getInstanceManager().createInstanceContainer();
-        instance.setGenerator(SteelWorldGenProvider.getGenerator(seed));
+        instance.setGenerator(WorldGenProvider.getGenerator(seed));
         instance.setChunkSupplier(LightingChunk::new);
 
         int half = (side - 1) / 2;
         int total = side * side;
 
+        System.out.println("World generator: " + System.getProperty("worldgen.provider", "steel"));
         System.out.printf("Preparing spawn area: %d chunks (%dx%d) around chunk (0, 0)%n", total, side, side);
         System.out.flush();
 
@@ -63,7 +64,7 @@ public class Bench {
         double elapsedSecs = (System.nanoTime() - start) / 1e9;
         double chunksPerSecond = total / elapsedSecs;
 
-        SteelWorldGenProvider.closeServer();
+        WorldGenProvider.closeServer();
 
         System.out.printf("Spawn area prepared: %d chunks in %.2fs (%.1f chunks/s)%n",
                 total, elapsedSecs, chunksPerSecond);

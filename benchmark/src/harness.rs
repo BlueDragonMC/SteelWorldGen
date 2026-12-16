@@ -24,8 +24,10 @@ pub enum Profile {
     All,
     Steel,
     Fabric,
+    Calcite,
     Minestom,
     SteelProvider,
+    CalciteProvider,
     SteelMinestom,
 }
 
@@ -35,8 +37,10 @@ impl Profile {
             "all" => Ok(Profile::All),
             "steel" => Ok(Profile::Steel),
             "fabric" => Ok(Profile::Fabric),
+            "calcite" => Ok(Profile::Calcite),
             "minestom" => Ok(Profile::Minestom),
             "steel-provider" => Ok(Profile::SteelProvider),
+            "calcite-provider" => Ok(Profile::CalciteProvider),
             "steel-minestom" => Ok(Profile::SteelMinestom),
             _ => Err(format!("invalid profile: {name}")),
         }
@@ -50,13 +54,28 @@ impl Profile {
             Profile::All | Profile::Minestom | Profile::SteelMinestom
         )
     }
+    pub fn uses_calcite_provider(self) -> bool {
+        matches!(self, Profile::All | Profile::CalciteProvider)
+    }
+    pub fn uses_calcite_server(self) -> bool {
+        matches!(self, Profile::All | Profile::Calcite)
+    }
     pub fn order(self) -> Vec<&'static str> {
         match self {
-            Profile::All => vec!["steel", "fabric", "steel-provider", "minestom"],
+            Profile::All => vec![
+                "steel",
+                "fabric",
+                "calcite",
+                "steel-provider",
+                "calcite-provider",
+                "minestom",
+            ],
             Profile::Steel => vec!["steel"],
             Profile::Fabric => vec!["fabric"],
+            Profile::Calcite => vec!["calcite"],
             Profile::Minestom => vec!["minestom"],
             Profile::SteelProvider => vec!["steel-provider"],
+            Profile::CalciteProvider => vec!["calcite-provider"],
             Profile::SteelMinestom => vec!["steel", "minestom"],
         }
     }
@@ -67,6 +86,8 @@ pub struct Options {
     pub fabric: PathBuf,
     pub minestom: PathBuf,
     pub steel_provider: PathBuf,
+    pub calcite_provider: PathBuf,
+    pub calcite_server: PathBuf,
     pub output: PathBuf,
     pub runs: u32,
     pub side: i32,
@@ -297,6 +318,43 @@ fn prepare_steel_provider(opts: &Options) -> Result<Prepared, String> {
     })
 }
 
+fn prepare_calcite_provider(opts: &Options) -> Result<Prepared, String> {
+    let work = temp_dir("steel-benchmark-calcite-provider")?;
+    Ok(Prepared {
+        work,
+        command: vec![
+            opts.calcite_provider.to_string_lossy().into_owned(),
+            "--bench".into(),
+        ],
+        env: vec![
+            ("PREGEN_SIZE".into(), "{side}".into()),
+            ("BENCH_SEED".into(), SEED.into()),
+        ],
+    })
+}
+
+fn prepare_calcite_server(opts: &Options, port: u32) -> Result<Prepared, String> {
+    let work = temp_dir("steel-benchmark-calcite")?;
+    let shared_cache = opts.cache.join("calcite");
+    fs::create_dir_all(&shared_cache).map_err(|e| e.to_string())?;
+    symlink(&shared_cache, work.join("cache")).map_err(|e| e.to_string())?;
+    fs::write(work.join("eula.txt"), "eula=true\n").map_err(|e| e.to_string())?;
+    let properties = format!(
+        "online-mode=false\nserver-ip=127.0.0.1\nserver-port={port}\nlevel-seed={SEED}\nview-distance=10\nsimulation-distance=10\nmotd=Calcite worldgen benchmark\n"
+    );
+    fs::write(work.join("server.properties"), properties).map_err(|e| e.to_string())?;
+    fs::write(
+        work.join("calcite.properties"),
+        "console-dashboard=off\nrecord-inputs=false\nheartbeat=false\n",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Prepared {
+        work,
+        command: vec![opts.calcite_server.to_string_lossy().into_owned()],
+        env: vec![],
+    })
+}
+
 fn clean_ansi(line: &str) -> String {
     let mut out = String::new();
     let mut esc = false;
@@ -314,6 +372,14 @@ fn clean_ansi(line: &str) -> String {
         }
     }
     out
+}
+
+fn parse_calcite_done(line: &str) -> Option<u64> {
+    let marker = " done: ";
+    let at = line.find(marker)?;
+    let rest = &line[at + marker.len()..];
+    let chunks_end = rest.find(" chunks")?;
+    rest[..chunks_end].trim().parse().ok()
 }
 
 fn parse_done(line: &str) -> Option<(u64, f64, f64)> {
@@ -385,8 +451,10 @@ pub fn prepare(
     match server {
         "steel" => prepare_steel(&opts.steel, port),
         "fabric" => prepare_fabric(opts, mods, port),
+        "calcite" => prepare_calcite_server(opts, port),
         "minestom" => prepare_minestom(opts),
         "steel-provider" => prepare_steel_provider(opts),
+        "calcite-provider" => prepare_calcite_provider(opts),
         _ => Err(format!("unknown server {server}")),
     }
 }
@@ -403,6 +471,7 @@ pub fn run_trial(
     let mut raw = String::new();
     let mut samples: Vec<Value> = Vec::new();
     let is_fabric = server.starts_with("fabric");
+    let is_calcite_server = server == "calcite";
 
     let mut env: Vec<(String, String)> = std::env::vars().collect();
     for (key, value) in &prepared.env {
@@ -490,6 +559,7 @@ pub fn run_trial(
     let mut reported_seconds: Option<f64> = None;
     let mut reported_cps: Option<f64> = None;
     let mut chunky_started = false;
+    let mut pregen_started = false;
     let mut terminated = false;
     let mut last_sample = Instant::now();
 
@@ -558,6 +628,41 @@ pub fn run_trial(
                     push_sample("benchmark", s, wall);
                     kill_tree(pid);
                     terminated = true;
+                }
+            } else if is_calcite_server {
+                if !pregen_started && clean.contains("Done (") {
+                    let half = (opts.side - 1) / 2;
+                    let radius = half * 16;
+                    for cmd in [
+                        "pregen shape square".to_string(),
+                        "pregen center 8 8".to_string(),
+                        format!("pregen radius {radius}"),
+                        "pregen start".to_string(),
+                    ] {
+                        if let Some(w) = stdin.as_mut() {
+                            let _ = w.write_all(cmd.as_bytes());
+                            let _ = w.write_all(b"\n");
+                            let _ = w.flush();
+                        }
+                    }
+                    pregen_started = true;
+                } else if clean.contains("Pregenerating ") && benchmark_start.is_none() {
+                    benchmark_start = Some(Instant::now());
+                    let s = aggregate(pid, ticks);
+                    start_cpu = s.as_ref().map(|x| x.cpu_seconds);
+                    push_sample("benchmark", s, Some(0.0));
+                } else if let Some(chunks) = parse_calcite_done(&clean) {
+                    if benchmark_end.is_none() {
+                        let now = Instant::now();
+                        benchmark_end = Some(now);
+                        let s = aggregate(pid, ticks);
+                        end_cpu = end_cpu_of(&s, last_cpu);
+                        reported_chunks = Some(chunks);
+                        let wall = benchmark_start.map(|st| (now - st).as_secs_f64());
+                        push_sample("benchmark", s, wall);
+                        kill_tree(pid);
+                        terminated = true;
+                    }
                 }
             } else {
                 if benchmark_start.is_none() && clean.contains(START_MARKER) {

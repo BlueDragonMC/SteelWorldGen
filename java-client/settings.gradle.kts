@@ -4,6 +4,8 @@ plugins {
 
 rootProject.name = "steel-worldgen-client"
 include("bridge")
-include("native")
+include("native-steel")
+include("native-calcite")
+include("minestom-calcite")
 include("minestom")
 include("demo")

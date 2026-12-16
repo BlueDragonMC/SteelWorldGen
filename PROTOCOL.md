@@ -1,4 +1,4 @@
-# `steel-provider` Wire Protocol
+# World Generation Provider Wire Protocol
 
 ## Transport
 

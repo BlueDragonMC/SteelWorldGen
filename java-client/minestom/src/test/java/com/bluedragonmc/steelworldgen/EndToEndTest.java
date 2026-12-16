@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 class EndToEndTest {
     @AfterAll
     static void shutdown() {
-        SteelWorldGenProvider.closeServer();
+        WorldGenProvider.closeServer();
     }
 
     @Test void loadChunkFromSteelMC() {
@@ -30,10 +30,10 @@ class EndToEndTest {
         Instance instance = MinecraftServer.getInstanceManager().createInstanceContainer();
 
         long initStart = System.nanoTime();
-        SteelWorldGenProvider.startServer();
+        WorldGenProvider.startServer();
         long initDuration = System.nanoTime() - initStart;
 
-        instance.setGenerator(SteelWorldGenProvider.getGenerator(42L));
+        instance.setGenerator(WorldGenProvider.getGenerator(42L));
 
         AtomicReference<Throwable> testError = new AtomicReference<>();
 
@@ -68,7 +68,7 @@ class EndToEndTest {
         MinecraftServer.init();
         Instance instance = MinecraftServer.getInstanceManager().createInstanceContainer();
 
-        instance.setGenerator(SteelWorldGenProvider.getGenerator(42L));
+        instance.setGenerator(WorldGenProvider.getGenerator(42L));
 
         // steel-provider normalizes biome IDs in its chunk packets to alphabetical
         // key order (badlands=0, ..., plains=40, ...), whereas Minestom's biome
@@ -95,7 +95,7 @@ class EndToEndTest {
         assertEquals(
                 Set.of("minecraft:beach", "minecraft:dark_forest", "minecraft:river", "minecraft:lush_caves"),
                 biomes,
-                "biomes near spawn (seed 42) must match SteelMC's vanilla biomes, not a misaligned registry lookup"
+                "biomes near spawn (seed 42) must match the provider's vanilla biomes, not a misaligned registry lookup"
         );
     }
 
@@ -108,14 +108,14 @@ class EndToEndTest {
         RegistryKey<net.minestom.server.world.DimensionType> netherKey =
                 MinecraftServer.getDimensionTypeRegistry().getKey(Key.key("minecraft:the_nether"));
         Instance nether = MinecraftServer.getInstanceManager().createInstanceContainer(netherKey);
-        nether.setGenerator(SteelWorldGenProvider.getGenerator(42L, Dimension.NETHER));
+        nether.setGenerator(WorldGenProvider.getGenerator(42L, Dimension.NETHER));
         nether.loadChunk(new Pos(0, 0, 0)).join();
         assertTrue(hasTerrain(nether, 0, 0), "nether chunk (0,0) must contain solid terrain");
 
         RegistryKey<net.minestom.server.world.DimensionType> endKey =
                 MinecraftServer.getDimensionTypeRegistry().getKey(Key.key("minecraft:the_end"));
         Instance end = MinecraftServer.getInstanceManager().createInstanceContainer(endKey);
-        end.setGenerator(SteelWorldGenProvider.getGenerator(42L, Dimension.THE_END));
+        end.setGenerator(WorldGenProvider.getGenerator(42L, Dimension.THE_END));
         end.loadChunk(new Pos(0, 0, 0)).join();
         assertTrue(hasTerrain(end, 0, 0), "end chunk (0,0) must contain solid terrain");
     }
@@ -137,7 +137,7 @@ class EndToEndTest {
         MinecraftServer.init();
         Instance instance = MinecraftServer.getInstanceManager().createInstanceContainer();
 
-        instance.setGenerator(SteelWorldGenProvider.getGenerator(42L));
+        instance.setGenerator(WorldGenProvider.getGenerator(42L));
 
         int viewDistance = 8;
         for (int cx = -viewDistance; cx <= viewDistance; cx++) {
