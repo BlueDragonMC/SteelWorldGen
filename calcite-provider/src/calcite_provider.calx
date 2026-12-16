@@ -30,6 +30,14 @@ const REQUEST_BYTES: usize = 17
 /// it cached, before letting it go. The next job copies the base again.
 const KEEP_COPY_NANOS: u64 = 2_000_000_000
 
+/// How long the provider must stay idle before renewing the scheduler and dropping what it kept
+/// for finished chunks. A momentary gap between requests (for example, while a client pauses to
+/// decode or light chunks) must not throw away cached starts, biomes and terrain.
+const RENEW_IDLE_NANOS: u64 = 5_000_000_000
+
+/// How often the idle service wakes to check whether the renewal delay has passed.
+const RENEW_POLL_NANOS: u64 = 250_000_000
+
 extern "C" fn cx_alloc_idle()
 
 /// What one connection has read and not yet turned into requests.
@@ -342,21 +350,32 @@ impl Task for Service {
         var next_stats = stats_every
         var served: usize = 0
         var last_renew: usize = 0
+        var quiet_since: Instant? = none
         loop {
             served += drain_finished(mut s, mut pending, mut replies, waker)
             if stats_every > 0 and served >= next_stats {
                 eprintln("calcite-provider: chunks {served} rss {rss_mib():.1} MiB {s.counts()}")
                 next_stats += stats_every
             }
-            // When nothing is asked for and no worker has a job, start again from a fresh
-            // scheduler, as Calcite's server does when it settles: what's kept for chunks that
-            // are done is dropped, and the next request rebuilds what it needs.
-            if served >= last_renew + 512 and pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0 {
-                let before = rss_mib()
-                s = s.renewed()
-                last_renew = served
-                if stats_every > 0 {
-                    eprintln("calcite-provider: renewed rss {before:.1} -> {rss_mib():.1} MiB {s.counts()}")
+            let quiet = pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0
+            if not quiet {
+                quiet_since = none
+            } else if served >= last_renew + 512 {
+                // Stay idle long enough to distinguish a settled provider from a momentary gap
+                // between request waves, then start again from a fresh scheduler as Calcite's
+                // server does when it settles.
+                if let since = quiet_since {
+                    if unsafe { Instant.now() }.nanos_since(since) >= RENEW_IDLE_NANOS {
+                        let before = rss_mib()
+                        s = s.renewed()
+                        last_renew = served
+                        quiet_since = none
+                        if stats_every > 0 {
+                            eprintln("calcite-provider: renewed rss {before:.1} -> {rss_mib():.1} MiB {s.counts()}")
+                        }
+                    }
+                } else {
+                    quiet_since = some(unsafe { Instant.now() })
                 }
             }
             while not idle.is_empty() {
@@ -381,20 +400,25 @@ impl Task for Service {
                 }
                 break
             }
-            let event = events.wait() else return
-            match event {
-                ServiceEvent.Ask(ask) => {
-                    if let asks = mut pending.find(chunk_key(ask.x, ask.z)) {
-                        asks.push(ask)
-                    } else {
-                        pending.insert(chunk_key(ask.x, ask.z), [ask])
-                    }
-                    s.want(ask.x, ask.z)
-                },
-                ServiceEvent.JobDone(worker_id, made) => {
-                    s.take(made)
-                    idle.push(worker_id)
-                },
+            let waiting_to_renew = quiet_since != none and served >= last_renew + 512 and pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0
+            let event = if waiting_to_renew { unsafe { events.wait_for(RENEW_POLL_NANOS) } } else { events.wait() }
+            if let ev = event {
+                match ev {
+                    ServiceEvent.Ask(ask) => {
+                        if let asks = mut pending.find(chunk_key(ask.x, ask.z)) {
+                            asks.push(ask)
+                        } else {
+                            pending.insert(chunk_key(ask.x, ask.z), [ask])
+                        }
+                        s.want(ask.x, ask.z)
+                    },
+                    ServiceEvent.JobDone(worker_id, made) => {
+                        s.take(made)
+                        idle.push(worker_id)
+                    },
+                }
+            } else {
+                if not waiting_to_renew { return }
             }
         }
     }

@@ -139,12 +139,17 @@ mise run test-calcite
 
 This project generates chunks much faster than vanilla Minecraft, but slower than a regular SteelMC server. `steel-provider` itself (the Rust side of this project) reaches almost the same throughput as standalone SteelMC when given enough concurrent requests. However, using it from Minestom adds the networking and conversion penalty.
 
-On my ThinkPad P1 Gen 6 laptop with an Intel Core i7-13800H (20 logical CPU cores), I can generate:
+Here are some benchmarks from my ThinkPad P1 Gen 6 laptop with an Intel Core i7-13800H (20 logical CPU cores), generating a 101×101 chunk area (10,201 chunks):
 
-- Steel: 1144 chunks/second
-- Fabric: 90 chunks/second
-- steel-provider (my Steel wrapper): 1132 chunks/second
-- steel-provider + Minestom world generator wrapper: 575 chunks/second
+| Profile | Chunks/s (median, min–max) | Chunks/s per CPU-sec | Avg CPU cores (% of 20) | Avg RSS | Peak RSS |
+|---------|----------------------------|----------------------|-------------------------|---------|----------|
+| Steel | 1309.2 (1273.6–1320.1) | 73.7 | 17.7 (89%) | 0.94 GiB | 1.36 GiB |
+| Fabric (vanilla baseline) | 89.6 (89.5–90.9) | 19.9 | 4.5 (23%) | 2.14 GiB | 3.66 GiB |
+| Calcite server | 1090.5 (1073.0–1125.7) | 114.0 | 9.5 (48%) | 0.57 GiB | 0.66 GiB |
+| steel-provider (native) | 1204.2 (1161.9–1207.7) | 64.1 | 18.7 (94%) | 0.46 GiB | 0.82 GiB |
+| calcite-provider (native) | 1699.8 (1642.4–1703.9) | 98.3 | 17.2 (86%) | 0.68 GiB | 0.89 GiB |
+| Minestom interop (Steel) | 670.2 (656.3–688.5) | 44.3 | 15.1 (75%) | 2.14 GiB | 3.72 GiB |
+| Minestom interop (Calcite) | 779.7 (777.7–802.9) | 57.2 | 13.6 (68%) | 2.41 GiB | 4.13 GiB |
 
 Reproduce the benchmarks yourself using `mise run bench`. It takes me about 10 minutes to run all 3 trials.
 
