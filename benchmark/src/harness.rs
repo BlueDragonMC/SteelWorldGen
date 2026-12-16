@@ -25,10 +25,10 @@ pub enum Profile {
     Steel,
     Fabric,
     Calcite,
-    Minestom,
     SteelProvider,
     CalciteProvider,
-    SteelMinestom,
+    MinestomSteel,
+    MinestomCalcite,
 }
 
 impl Profile {
@@ -38,21 +38,21 @@ impl Profile {
             "steel" => Ok(Profile::Steel),
             "fabric" => Ok(Profile::Fabric),
             "calcite" => Ok(Profile::Calcite),
-            "minestom" => Ok(Profile::Minestom),
             "steel-provider" => Ok(Profile::SteelProvider),
             "calcite-provider" => Ok(Profile::CalciteProvider),
-            "steel-minestom" => Ok(Profile::SteelMinestom),
+            "minestom-steel" => Ok(Profile::MinestomSteel),
+            "minestom-calcite" => Ok(Profile::MinestomCalcite),
             _ => Err(format!("invalid profile: {name}")),
         }
     }
     pub fn uses_fabric(self) -> bool {
         matches!(self, Profile::All | Profile::Fabric)
     }
-    pub fn uses_demo(self) -> bool {
-        matches!(
-            self,
-            Profile::All | Profile::Minestom | Profile::SteelMinestom
-        )
+    pub fn uses_minestom_steel(self) -> bool {
+        matches!(self, Profile::All | Profile::MinestomSteel)
+    }
+    pub fn uses_minestom_calcite(self) -> bool {
+        matches!(self, Profile::All | Profile::MinestomCalcite)
     }
     pub fn uses_calcite_provider(self) -> bool {
         matches!(self, Profile::All | Profile::CalciteProvider)
@@ -68,15 +68,16 @@ impl Profile {
                 "calcite",
                 "steel-provider",
                 "calcite-provider",
-                "minestom",
+                "minestom-steel",
+                "minestom-calcite",
             ],
             Profile::Steel => vec!["steel"],
             Profile::Fabric => vec!["fabric"],
             Profile::Calcite => vec!["calcite"],
-            Profile::Minestom => vec!["minestom"],
             Profile::SteelProvider => vec!["steel-provider"],
             Profile::CalciteProvider => vec!["calcite-provider"],
-            Profile::SteelMinestom => vec!["steel", "minestom"],
+            Profile::MinestomSteel => vec!["minestom-steel"],
+            Profile::MinestomCalcite => vec!["minestom-calcite"],
         }
     }
 }
@@ -84,7 +85,8 @@ impl Profile {
 pub struct Options {
     pub steel: PathBuf,
     pub fabric: PathBuf,
-    pub minestom: PathBuf,
+    pub minestom_steel: PathBuf,
+    pub minestom_calcite: PathBuf,
     pub steel_provider: PathBuf,
     pub calcite_provider: PathBuf,
     pub calcite_server: PathBuf,
@@ -285,9 +287,9 @@ fn prepare_fabric(opts: &Options, mods: &[PathBuf; 2], port: u32) -> Result<Prep
     })
 }
 
-fn prepare_minestom(opts: &Options) -> Result<Prepared, String> {
-    let work = temp_dir("steel-benchmark-minestom")?;
-    fs::copy(&opts.minestom, work.join("demo-all.jar")).map_err(|e| e.to_string())?;
+fn prepare_minestom(opts: &Options, jar: &Path, provider: &str) -> Result<Prepared, String> {
+    let work = temp_dir(&format!("steel-benchmark-minestom-{provider}"))?;
+    fs::copy(jar, work.join("demo-all.jar")).map_err(|e| e.to_string())?;
     Ok(Prepared {
         work,
         command: vec![
@@ -295,6 +297,7 @@ fn prepare_minestom(opts: &Options) -> Result<Prepared, String> {
             format!("-Xms{}", opts.java_min_heap),
             format!("-Xmx{}", opts.java_max_heap),
             "-XX:+UseG1GC".into(),
+            format!("-Dworldgen.provider={provider}"),
             "-jar".into(),
             "demo-all.jar".into(),
         ],
@@ -452,7 +455,8 @@ pub fn prepare(
         "steel" => prepare_steel(&opts.steel, port),
         "fabric" => prepare_fabric(opts, mods, port),
         "calcite" => prepare_calcite_server(opts, port),
-        "minestom" => prepare_minestom(opts),
+        "minestom-steel" => prepare_minestom(opts, &opts.minestom_steel, "steel"),
+        "minestom-calcite" => prepare_minestom(opts, &opts.minestom_calcite, "calcite"),
         "steel-provider" => prepare_steel_provider(opts),
         "calcite-provider" => prepare_calcite_provider(opts),
         _ => Err(format!("unknown server {server}")),
@@ -716,6 +720,45 @@ pub fn run_trial(
             let wall = (en - st).as_secs_f64();
             let cpu = ec - sc;
             let chunks = reported_chunks.unwrap_or((opts.side * opts.side) as u64);
+
+            let mut rss_points: Vec<(f64, u64)> = samples
+                .iter()
+                .filter(|s| s["phase"].as_str() == Some("benchmark"))
+                .filter_map(|s| {
+                    Some((
+                        s["benchmark_seconds"].as_f64()?,
+                        s["rss_bytes"].as_u64()?,
+                    ))
+                })
+                .collect();
+            rss_points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let average_rss_bytes = if rss_points.is_empty() {
+                0
+            } else if rss_points.len() == 1 {
+                rss_points[0].1
+            } else {
+                let span = rss_points[rss_points.len() - 1].0 - rss_points[0].0;
+                if span > 0.0 {
+                    let mut area = 0.0;
+                    for pair in rss_points.windows(2) {
+                        let dt = pair[1].0 - pair[0].0;
+                        if dt > 0.0 {
+                            area += (pair[0].1 as f64 + pair[1].1 as f64) * 0.5 * dt;
+                        }
+                    }
+                    (area / span).round() as u64
+                } else {
+                    (rss_points.iter().map(|&(_, rss)| rss as f64).sum::<f64>()
+                        / rss_points.len() as f64)
+                        .round() as u64
+                }
+            };
+            let chunks_per_cpu_second = if cpu > 0.0 {
+                (chunks as f64 / cpu * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
+
             let _ = fs::write(&raw_path, &raw);
             let trial = Trial {
                 value: json!({
@@ -724,10 +767,12 @@ pub fn run_trial(
                     "chunks": chunks,
                     "wall_seconds": (wall * 1000.0).round() / 1000.0,
                     "chunks_per_second": (chunks as f64 / wall * 10.0).round() / 10.0,
+                    "chunks_per_cpu_second": chunks_per_cpu_second,
                     "reported_seconds": reported_seconds,
                     "reported_chunks_per_second": reported_cps,
                     "cpu_seconds": (cpu * 1000.0).round() / 1000.0,
                     "average_cpu_cores": (cpu / wall * 10.0).round() / 10.0,
+                    "average_rss_bytes": average_rss_bytes,
                     "peak_rss_bytes": peak_rss,
                     "raw_log": format!("raw/{server}-{run}.log"),
                 }),

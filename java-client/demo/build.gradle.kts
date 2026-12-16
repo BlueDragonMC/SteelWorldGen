@@ -50,6 +50,7 @@ tasks.shadowJar {
     //   PREGEN_SIZE=N  -> square pregen benchmark (Steel harness markers)
     //   otherwise      -> the playable server
     mainClass.set("com.bluedragonmc.steelworldgen.demo.Bench")
+    archiveFileName.set(if (worldgenProvider == "calcite") "demo-calcite-all.jar" else "demo-all.jar")
 }
 
 application {

@@ -12,7 +12,7 @@
 //!   STEEL_REPO   path to a clean SteelMC checkout with target/release/steel
 //!                 [defaults to benchmark/.steel, populated by `mise run steel-checkout`]
 //!   FABRIC_DIR   Fabric server directory (provisioned if absent) [benchmark/.fabric-server]
-//!   PROFILE      all, steel, fabric, calcite, steel-provider, calcite-provider, minestom, steel-minestom [all]
+//!   PROFILE      all, steel, fabric, calcite, steel-provider, calcite-provider, minestom-steel, minestom-calcite [all]
 //!   SIDE         square side in chunks [101]
 //!   RUNS         trials per server [3]
 //!   WORKERS      concurrent steel-provider callers [3x logical CPUs]
@@ -74,12 +74,15 @@ fn run() -> Result<(), String> {
     let provider_bin = repo_root.join("steel-provider/target/release/bench");
     let calcite_provider_bin = repo_root.join("calcite-provider/target/release/calcite-provider");
     let calcite_server_bin = repo_root.join("calcite-provider/target/release/calcite");
-    let demo_jar = repo_root.join("java-client/demo/build/libs/demo-all.jar");
+    let minestom_steel_jar = repo_root.join("java-client/demo/build/libs/demo-all.jar");
+    let minestom_calcite_jar =
+        repo_root.join("java-client/demo/build/libs/demo-calcite-all.jar");
 
     let opts = Options {
         steel: steel_repo.clone(),
         fabric: fabric_dir.clone(),
-        minestom: demo_jar.clone(),
+        minestom_steel: minestom_steel_jar.clone(),
+        minestom_calcite: minestom_calcite_jar.clone(),
         steel_provider: provider_bin.clone(),
         calcite_provider: calcite_provider_bin.clone(),
         calcite_server: calcite_server_bin.clone(),
@@ -103,6 +106,10 @@ fn run() -> Result<(), String> {
         println!("==> Building Calcite server (release)");
         util::run_inherit(&repo_root, "mise", &["run", "compile-calcite-server", "--release"])?;
     }
+    if profile.uses_minestom_calcite() {
+        println!("==> Building Calcite Minestom demo jar (release)");
+        util::run_inherit(&repo_root, "mise", &["run", "build-calcite", "--release"])?;
+    }
 
     if profile.uses_fabric() {
         println!(
@@ -115,7 +122,16 @@ fn run() -> Result<(), String> {
     for (name, path, required) in [
         ("Steel binary", steel_repo.join("target/release/steel"), true),
         ("steel-provider bench binary", provider_bin.clone(), true),
-        ("demo jar", demo_jar.clone(), profile.uses_demo()),
+        (
+            "steel Minestom demo jar",
+            minestom_steel_jar.clone(),
+            profile.uses_minestom_steel(),
+        ),
+        (
+            "calcite Minestom demo jar",
+            minestom_calcite_jar.clone(),
+            profile.uses_minestom_calcite(),
+        ),
         (
             "calcite-provider binary",
             calcite_provider_bin.clone(),
@@ -139,7 +155,10 @@ fn run() -> Result<(), String> {
     }
 
     let mut metadata = build_metadata(&opts, &steel_repo)?;
-    metadata["minestom_jar_sha512"] = json!(util::file_sha512(&demo_jar).ok());
+    metadata["minestom_steel_jar_sha512"] =
+        json!(util::file_sha512(&minestom_steel_jar).ok());
+    metadata["minestom_calcite_jar_sha512"] =
+        json!(util::file_sha512(&minestom_calcite_jar).ok());
     metadata["steel_provider_binary_sha512"] = json!(util::file_sha512(&provider_bin).ok());
     metadata["calcite_provider_binary_sha512"] =
         json!(util::file_sha512(&calcite_provider_bin).ok());
@@ -294,13 +313,9 @@ fn print_summary(output: &Path) -> Result<(), String> {
         ("calcite", "Calcite server"),
         ("steel-provider", "steel-provider (native)"),
         ("calcite-provider", "calcite-provider (native)"),
-        ("minestom", "Minestom interop"),
+        ("minestom-steel", "Minestom interop (Steel)"),
+        ("minestom-calcite", "Minestom interop (Calcite)"),
     ];
-    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
-    let median = |mut xs: Vec<f64>| {
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        xs[xs.len() / 2]
-    };
 
     println!(
         "# Benchmark results — Minecraft {}, seed {}",
@@ -325,6 +340,28 @@ fn print_summary(output: &Path) -> Result<(), String> {
         metadata["steel_commit"].as_str().unwrap_or("?")
     );
 
+    let logical_cpus = metadata["machine"]["logical_cpus"]
+        .as_u64()
+        .unwrap_or(0)
+        .max(1) as f64;
+    let median = |mut xs: Vec<f64>| {
+        if xs.is_empty() {
+            return 0.0;
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        if xs.len() % 2 == 0 {
+            (xs[xs.len() / 2 - 1] + xs[xs.len() / 2]) / 2.0
+        } else {
+            xs[xs.len() / 2]
+        }
+    };
+
+    println!();
+    println!(
+        "| Profile | Chunks/s (median, min–max) | Chunks/s per CPU-sec | Avg CPU cores (% of {}) | Avg RSS | Peak RSS |",
+        logical_cpus as u64
+    );
+    println!("|---------|----------------------------|----------------------|-------------------------|---------|----------|");
     for (server, label) in names {
         let rows: Vec<&Value> = trials
             .iter()
@@ -333,38 +370,56 @@ fn print_summary(output: &Path) -> Result<(), String> {
         if rows.is_empty() {
             continue;
         }
-        println!("\n## {label}");
-        println!("| Run | Wall | Throughput | Avg CPU | Peak RSS |");
-        println!("|-----|------|------------|---------|----------|");
-        let mut walls = Vec::new();
-        let mut cps = Vec::new();
-        let mut cpus = Vec::new();
-        let mut rss = Vec::new();
-        for row in rows {
-            let wall = row["wall_seconds"].as_f64().unwrap_or(0.0);
-            let throughput = row["chunks_per_second"].as_f64().unwrap_or(0.0);
-            let avg_cpu = row["average_cpu_cores"].as_f64().unwrap_or(0.0);
-            let peak = row["peak_rss_bytes"].as_u64().unwrap_or(0);
-            walls.push(wall);
-            cps.push(throughput);
-            cpus.push(avg_cpu);
-            rss.push(peak);
-            println!(
-                "| {} | {:.2} s | {:.1} ch/s | {:.1} cores | {:.2} GiB |",
-                row["run"].as_i64().unwrap_or(0),
-                wall,
-                throughput,
-                avg_cpu,
-                peak as f64 / (1u64 << 30) as f64,
-            );
-        }
+        let cps: Vec<f64> = rows
+            .iter()
+            .filter_map(|r| r["chunks_per_second"].as_f64())
+            .collect();
+        let per_cpu: Vec<f64> = rows
+            .iter()
+            .filter_map(|r| r["chunks_per_cpu_second"].as_f64())
+            .collect();
+        let avg_rss: Vec<f64> = rows
+            .iter()
+            .filter_map(|r| r["average_rss_bytes"].as_f64())
+            .collect();
+        let peak_rss: Vec<f64> = rows
+            .iter()
+            .filter_map(|r| r["peak_rss_bytes"].as_f64())
+            .collect();
+        let total_cpu: f64 = rows
+            .iter()
+            .filter_map(|r| r["cpu_seconds"].as_f64())
+            .sum();
+        let total_wall: f64 = rows
+            .iter()
+            .filter_map(|r| r["wall_seconds"].as_f64())
+            .sum();
+        let avg_cores = if total_wall > 0.0 {
+            total_cpu / total_wall
+        } else {
+            0.0
+        };
+        let cps_sorted = {
+            let mut v = cps.clone();
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v
+        };
+        let cps_min = cps_sorted.first().copied().unwrap_or(0.0);
+        let cps_max = cps_sorted.last().copied().unwrap_or(0.0);
         println!(
-            "| **median** | **{:.2} s** | **{:.1} ch/s** | **{:.1} cores** | **{:.2} GiB** |",
-            median(walls.clone()),
+            "| {} | {:.1} ({:.1}–{:.1}) | {:.1} | {:.1} ({:.0}%) | {:.2} GiB | {:.2} GiB |",
+            label,
             median(cps.clone()),
-            mean(&cpus),
-            median(rss.iter().map(|&v| v as f64).collect::<Vec<f64>>()) / (1u64 << 30) as f64,
+            cps_min,
+            cps_max,
+            median(per_cpu),
+            avg_cores,
+            avg_cores / logical_cpus * 100.0,
+            median(avg_rss) / (1u64 << 30) as f64,
+            median(peak_rss) / (1u64 << 30) as f64,
         );
     }
+    println!();
+    println!("Chunks/s range is min–max across runs; other columns are medians across runs, except Avg CPU cores (summed CPU-seconds ÷ summed wall-seconds).");
     Ok(())
 }

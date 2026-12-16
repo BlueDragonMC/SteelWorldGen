@@ -260,7 +260,7 @@ run = "cargo build --release"
 run = "rm -rf benchmark/.fabric-cache benchmark/.fabric-server benchmark/results benchmark/target"
 
 [tasks.bench]
-description = "Run the full cold-world benchmark suite (Steel, Fabric, Calcite, steel-provider, calcite-provider, Minestom) and print a summary"
+description = "Run the full cold-world benchmark suite (Steel, Fabric, Calcite, steel-provider, calcite-provider, Minestom interop) and print a summary"
 depends = ["steel-checkout", "build-bench"]
 env = { PREGEN_WINDOW_SIZE = "64" }
 # Customize via env: PROFILE, SIDE, RUNS, WORKERS, STEEL_REPO, FABRIC_DIR,
