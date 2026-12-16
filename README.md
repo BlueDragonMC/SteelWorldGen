@@ -60,6 +60,14 @@ The artifacts are independent:
 - `com.bluedragonmc:steelworldgen-native-steel` — SteelMC provider (AGPL-3.0).
 - `com.bluedragonmc:steelworldgen-native-calcite` — Calcite provider (Apache-2.0; bundles MIT Calcite).
 
+### Binary compatibility
+
+The prebuilt SteelMC and Calcite provider executables are compiled for Linux with the x86-64-v3 CPU architecture, and they're dynamically linked with glibc.
+
+glibc 2.38 or newer is required. Supported Linux distributions include Ubuntu 24.04+, Debian 13+, Fedora 39+, and RHEL/Rocky Linux/AlmaLinux 10+. Alpine Linux isn't supported, so if you're running SteelWorldGen in a container, make sure to use a base image that uses glibc, like Ubuntu.
+
+There aren't any Windows, macOS, or ARM binaries available at this time.
+
 ## Usage
 
 ```java
@@ -105,7 +113,7 @@ It will start up a server on `localhost:25565` that you can join and fly around 
 
 Prerequisite: install [`mise`](https://mise.jdx.dev/).
 
-We use `mise` to manage tools (like Java, Gradle, Rust, Calx and Zig) and to define tasks like you would in a Makefile. It is configured in `mise.toml`.
+We use `mise` to manage tools (like Java, Gradle, Rust and Calx) and to define tasks like you would in a Makefile. It is configured in `mise.toml`.
 
 ### Shared Java build
 
@@ -113,8 +121,6 @@ We use `mise` to manage tools (like Java, Gradle, Rust, Calx and Zig) and to def
 mise run build
 mise run build --release
 ```
-
-By default, the SteelMC provider is built natively with `cargo build`. To instead cross-compile a completely static musl binary using [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild), pass `--static` (`mise run build --release --static`).
 
 The Java library is built to `java-client/minestom/build/libs/minestom-dev.jar`. To publish to a Maven repository, modify the hostname in [java-client/minestom/build.gradle.kts](java-client/minestom/build.gradle.kts) and run `mise run publish` (or `mise run publishToMavenLocal`).
 
@@ -124,7 +130,6 @@ The Java library is built to `java-client/minestom/build/libs/minestom-dev.jar`.
 
 ```sh
 mise run compile-steel --release
-mise run compile-steel --release --static # Compile with musl instead of glibc for better portability across Linux systems
 mise run test-steel
 ```
 

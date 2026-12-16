@@ -15,7 +15,7 @@ tasks.processResources {
         if (!binary.isFile) {
             throw GradleException(
                 "steel-provider executable not found at ${binary.path}. " +
-                    "Build it first, e.g. `mise run compile-steel --release --static`."
+                    "Build it first, e.g. `mise run compile-steel --release`."
             )
         }
     }

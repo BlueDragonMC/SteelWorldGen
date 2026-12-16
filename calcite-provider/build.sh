@@ -58,7 +58,7 @@ fi
 
 OUT="$ROOT/target/$MODE"
 mkdir -p "$OUT"
-ARGS=(build)
+ARGS=(build --cpu x86-64-v3)
 if [ "$MODE" = "release" ]; then
   ARGS+=(--release)
 fi

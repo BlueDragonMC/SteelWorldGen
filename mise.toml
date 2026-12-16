@@ -7,11 +7,9 @@ lockfile = true
 minecraft_data_from = "26.3-rv2"
 
 [tools]
-"cargo:cargo-zigbuild" = "0.23.0"
 gradle = "9.9.4"
 java = "25"
-rust = { version = "nightly-2026-11-17", targets = ["x86_64-unknown-linux-musl"] }
-zig = "0.16.0"
+rust = "nightly-2026-11-17"
 
 [tools."http:calx"]
 version = "0.1.0-nightly.202612151309"
@@ -65,7 +63,6 @@ checksum_url = "https://github.com/ellipog/calx/releases/download/v{{ version }}
 #sources = ["steel-provider/src/**", "steel-provider/Cargo.lock", "steel-provider/Cargo.toml"]
 usage = '''
 flag "-r --release" default=#false help="Compile the Rust crate in release mode"
-flag "-s --static" default=#false help="Cross-compile a statically linked x86_64-unknown-linux-musl binary"
 '''
 depends = ["minecraft-data"]
 outputs = []
@@ -75,11 +72,7 @@ set -eu
 # Data-jar paths resolved by `minecraft-data` (block/biome registry data).
 . ../java-client/minestom/build/minecraft-data.env
 export MINESTOM_DATA_FROM_JAR MINESTOM_DATA_TO_JAR
-{% if usage.static %}
-cargo zigbuild{{ ' --release' if usage.release else '' }} --target x86_64-unknown-linux-musl
-{% else %}
 cargo build{{ ' --release' if usage.release else '' }}
-{% endif %}
 """
 
 # Resolves the net.minestom:data jars that steel-provider's build script reads
@@ -95,11 +88,10 @@ run = "gradle :minestom:resolveMinecraftData --no-configuration-cache -Pminecraf
 #sources = ["java-client/bridge/**/*", "java-client/minestom/**/*", "java-client/demo/**/*", "java-client/gradlew", "java-client/gradlew.bat", "java-client/gradle.properties", "java-client/settings.gradle.kts", "java-client/gradle/**/*"]
 usage = '''
 flag "-r --release" default=#false help="Build with the Rust binary compiled in release mode"
-flag "-s --static" default=#false help="Bundle the statically linked musl binary"
 '''
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
+depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
 dir = "java-client"
-run = "gradle build -x test -PsteelProvider=../steel-provider/{{ 'target/x86_64-unknown-linux-musl' if usage.static else 'target' }}/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
+run = "gradle build -x test -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.compile-calcite]
 usage = '''
@@ -146,29 +138,24 @@ run = "gradle clean -PsteelProvider=../steel-provider/target/debug/steel-provide
 depends = ["clean-steel", "clean-calcite", "clean-java", "clean-bench"]
 
 [tasks.build-demo]
-usage = '''
-flag "-s --static" default=#false help="Bundle the statically linked musl binary"
-'''
-depends = ["compile-steel{{ ' --static' if usage.static else '' }}"]
+depends = ["compile-steel"]
 dir = "java-client"
-run = "gradle :demo:build -PsteelProvider=../steel-provider/{{ 'target/x86_64-unknown-linux-musl' if usage.static else 'target' }}/debug/steel-provider -PcalciteProvider=../calcite-provider/target/debug/calcite-provider"
+run = "gradle :demo:build -PsteelProvider=../steel-provider/target/debug/steel-provider -PcalciteProvider=../calcite-provider/target/debug/calcite-provider"
 
 [tasks.demo]
 usage = '''
 flag "-r --release" default=#false help="Run the demo against the release binary"
-flag "-s --static" default=#false help="Use the statically linked musl binary"
 '''
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
+depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
 dir = "java-client"
-run = "gradle :demo:run -PsteelProvider=../steel-provider/{{ 'target/x86_64-unknown-linux-musl' if usage.static else 'target' }}/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
+run = "gradle :demo:run -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.test-steel]
 usage = '''
 flag "-r --release" default=#false help="Run the Rust tests in release mode"
-flag "-s --static" default=#false help="Also cross-compile the statically linked musl binary (tests still run natively)"
 '''
 outputs = []
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
+depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
 dir = "steel-provider"
 run = """
 set -eu
@@ -181,12 +168,11 @@ cargo test{{ ' --release' if usage.release else '' }}
 [tasks.test-java]
 usage = '''
 flag "-r --release" default=#false help="Run the Java tests against the release binary"
-flag "-s --static" default=#false help="Test against the statically linked musl binary"
 '''
 outputs = []
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
+depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
 dir = "java-client"
-run = "gradle test -PsteelProvider=../steel-provider/{{ 'target/x86_64-unknown-linux-musl' if usage.static else 'target' }}/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
+run = "gradle test -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.test-calcite]
 usage = '''
@@ -199,20 +185,19 @@ run = "gradle :minestom-calcite:test -PsteelProvider=../steel-provider/target/{{
 [tasks.test]
 usage = '''
 flag "-r --release" default=#false help="Run all tests in release mode"
-flag "-s --static" default=#false help="Build/test against the statically linked musl binary"
 '''
-depends = ["test-steel{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
-depends_post = ["test-java{{ ' --release' if usage.release else '' }}{{ ' --static' if usage.static else '' }}"]
+depends = ["test-steel{{ ' --release' if usage.release else '' }}"]
+depends_post = ["test-java{{ ' --release' if usage.release else '' }}"]
 
 [tasks.publish]
 dir = "java-client"
-depends = ["build --release --static", "compile-calcite --release"]
-run = "gradle publish -PsteelProvider=../steel-provider/target/x86_64-unknown-linux-musl/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider -PreposiliteUsername=\"$REPOSILITE_USERNAME\" -PreposilitePassword=\"$REPOSILITE_TOKEN\""
+depends = ["build --release", "compile-calcite --release"]
+run = "gradle publish -PsteelProvider=../steel-provider/target/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider -PreposiliteUsername=\"$REPOSILITE_USERNAME\" -PreposilitePassword=\"$REPOSILITE_TOKEN\""
 
 [tasks.publishToMavenLocal]
 dir = "java-client"
-depends = ["build --release --static", "compile-calcite --release"]
-run = "gradle publishToMavenLocal -PsteelProvider=../steel-provider/target/x86_64-unknown-linux-musl/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider"
+depends = ["build --release", "compile-calcite --release"]
+run = "gradle publishToMavenLocal -PsteelProvider=../steel-provider/target/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider"
 
 [tasks.steel-checkout]
 description = "Ensure a SteelMC checkout at the rev pinned in steel-provider/Cargo.toml exists with target/release/steel built"
