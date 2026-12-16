@@ -360,7 +360,7 @@ impl Task for Service {
             let quiet = pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0
             if not quiet {
                 quiet_since = none
-            } else if served >= last_renew + 512 {
+            } else if served > last_renew {
                 // Stay idle long enough to distinguish a settled provider from a momentary gap
                 // between request waves, then start again from a fresh scheduler as Calcite's
                 // server does when it settles.
@@ -400,7 +400,7 @@ impl Task for Service {
                 }
                 break
             }
-            let waiting_to_renew = quiet_since != none and served >= last_renew + 512 and pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0
+            let waiting_to_renew = quiet_since != none and served > last_renew and pending.is_empty() and idle.len() == count and s.chunk_jobs_out() == 0
             let event = if waiting_to_renew { unsafe { events.wait_for(RENEW_POLL_NANOS) } } else { events.wait() }
             if let ev = event {
                 match ev {

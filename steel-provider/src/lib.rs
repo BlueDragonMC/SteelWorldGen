@@ -69,7 +69,7 @@ impl Dimension {
 /// How long retired chunk-request tickets are kept with no active requests before
 /// being dropped, letting the world unload its generated chunks while the context
 /// stays warm.
-const RETIRED_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const RETIRED_IDLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Returns freed allocator memory to the OS where supported.
 pub fn trim_allocator() {

@@ -61,6 +61,24 @@ class ProviderServerTest {
         }
     }
 
+    @Test void stopsIdleOwnedProcessAndRestartsOnNextRequest() throws Exception {
+        Path executable = extractTestBinary();
+        try (ProviderServer server = new ProviderServer(executable, 500)) {
+            byte[] before = server.requestChunk(42, 0, 0);
+            assertTrue(before.length > 0, "server must generate chunks before idling");
+
+            Process first = server.process();
+            assertTrue(first.isAlive(), "the original provider process must be running");
+            assertTrue(first.waitFor(5, TimeUnit.SECONDS), "an idle owned process must be stopped");
+
+            byte[] after = server.requestChunk(42, 0, 0);
+            assertTrue(after.length > 0, "request after an idle stop must succeed");
+            Process second = server.process();
+            assertTrue(second != first, "a fresh provider process must be started after idle shutdown");
+            assertTrue(second.isAlive(), "the replacement process must be running");
+        }
+    }
+
     private static Path extractTestBinary() throws IOException {
         try (InputStream in = ProviderServer.class.getResourceAsStream(ProviderServer.BINARY_RESOURCE)) {
             if (in == null) {

@@ -39,8 +39,14 @@ public final class ProviderServer implements AutoCloseable {
 
     private static final long STARTUP_TIMEOUT_MS = 30_000;
     private static final long PROCESS_STOP_TIMEOUT_MS = 5_000;
+    /** How long to wait for an exiting process after a connection failure. */
+    private static final long PROCESS_EXIT_GRACE_MS = 500;
     /** Minimum time between restarts of a crashed process, to avoid crash-looping. */
     private static final long RESTART_COOLDOWN_MS = 10_000;
+    /** How long an owned provider process may be unused before being stopped. */
+    private static final long IDLE_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
+    /** How often the idle watcher checks the last request time. */
+    private static final long IDLE_CHECK_INTERVAL_MS = 1_000;
 
     /** True when this instance spawned the provider process and may restart it. */
     private final boolean ownsProcess;
@@ -53,10 +59,17 @@ public final class ProviderServer implements AutoCloseable {
 
     private final ConnectionPool connections;
 
+    private final long idleTimeoutMs;
+    private final Thread idleWatcher;
+
     private final Object restartLock = new Object();
     private volatile Process process;
     private volatile long lastRestartNanos;
     private volatile boolean closed;
+    /** Number of requests currently in progress; guarded by {@link #restartLock}. */
+    private int activeRequests;
+    /** Timestamp of the latest request start or finish; guarded by {@link #restartLock}. */
+    private long lastActivityNanos;
 
     /**
      * Extracts the embedded provider executable and starts it on a fresh Unix socket in
@@ -65,7 +78,7 @@ public final class ProviderServer implements AutoCloseable {
      * @throws IOException if the executable cannot be extracted, started, or reached.
      */
     public ProviderServer() throws IOException {
-        this(null, null);
+        this(null, null, IDLE_TIMEOUT_MS);
     }
 
     /**
@@ -80,7 +93,7 @@ public final class ProviderServer implements AutoCloseable {
      * @throws IOException if the executable cannot be extracted, started, or reached.
      */
     public ProviderServer(String endpoint) throws IOException {
-        this(endpoint, null);
+        this(endpoint, null, IDLE_TIMEOUT_MS);
     }
 
     /**
@@ -92,10 +105,19 @@ public final class ProviderServer implements AutoCloseable {
      * @throws IOException if the executable cannot be started or reached.
      */
     public ProviderServer(Path executable) throws IOException {
-        this(null, executable);
+        this(null, executable, IDLE_TIMEOUT_MS);
     }
 
-    private ProviderServer(String endpoint, Path executable) throws IOException {
+    /** Starts the given executable with a custom idle timeout. Package-private for tests. */
+    ProviderServer(Path executable, long idleTimeoutMs) throws IOException {
+        this(null, executable, idleTimeoutMs);
+    }
+
+    private ProviderServer(String endpoint, Path executable, long idleTimeoutMs) throws IOException {
+        if (idleTimeoutMs <= 0) {
+            throw new IllegalArgumentException("idleTimeoutMs must be positive");
+        }
+        this.idleTimeoutMs = idleTimeoutMs;
         if (endpoint == null || endpoint.isBlank()) {
             this.ownsProcess = true;
             this.socketPath = Files.createTempFile(PROCESS_NAME, ".sock");
@@ -126,7 +148,13 @@ public final class ProviderServer implements AutoCloseable {
         this.connections = new ConnectionPool(poolSize, this::connect);
 
         if (ownsProcess) {
+            this.lastActivityNanos = System.nanoTime();
+            this.idleWatcher = new Thread(this::watchIdle, PROCESS_NAME + "-idle");
+            this.idleWatcher.setDaemon(true);
+            this.idleWatcher.start();
             Runtime.getRuntime().addShutdownHook(new Thread(this::close, PROCESS_NAME + "-shutdown"));
+        } else {
+            this.idleWatcher = null;
         }
     }
 
@@ -156,29 +184,79 @@ public final class ProviderServer implements AutoCloseable {
      * @throws IOException if the request could not be sent or the process failed
      */
     public byte[] requestChunk(long seed, Dimension dimension, int chunkX, int chunkZ) throws IOException {
-        if (closed) {
-            throw new IOException(PROCESS_NAME + " server is closed");
-        }
-        // If the request fails because an owned process died, restart it and retry once.
-        for (int attempt = 0; attempt < 2; attempt++) {
-            SocketChannel channel = null;
-            try {
-                channel = connections.borrow();
-                byte[] data = requestChunk(channel, seed, dimension, chunkX, chunkZ);
-                connections.release(channel);
-                return data;
-            } catch (IOException | RuntimeException e) {
-                if (channel != null) {
-                    connections.discard(channel);
+        beginRequest();
+        try {
+            // If the request fails because an owned process died or was stopped after being
+            // idle, restart it and retry once.
+            for (int attempt = 0; attempt < 2; attempt++) {
+                SocketChannel channel = null;
+                Process requestProcess = process;
+                try {
+                    channel = connections.borrow();
+                    byte[] data = requestChunk(channel, seed, dimension, chunkX, chunkZ);
+                    connections.release(channel);
+                    return data;
+                } catch (IOException | RuntimeException e) {
+                    if (channel != null) {
+                        connections.discard(channel);
+                    }
+                    if (attempt == 0 && ownsProcess && !(e instanceof ProviderErrorException)) {
+                        if (restartIfStoppedOrExiting(requestProcess)) {
+                            continue;
+                        }
+                    }
+                    throw e;
                 }
-                if (attempt == 0 && ownsProcess && !isAlive()) {
-                    restart();
+            }
+            throw new AssertionError("unreachable");
+        } finally {
+            endRequest();
+        }
+    }
+
+    private void beginRequest() throws IOException {
+        synchronized (restartLock) {
+            if (closed) {
+                throw new IOException(PROCESS_NAME + " server is closed");
+            }
+            activeRequests++;
+            lastActivityNanos = System.nanoTime();
+        }
+    }
+
+    private void endRequest() {
+        synchronized (restartLock) {
+            activeRequests--;
+            lastActivityNanos = System.nanoTime();
+        }
+    }
+
+    /** Stops an owned process once no requests have used it for the idle timeout. */
+    private void watchIdle() {
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(idleTimeoutMs);
+        while (true) {
+            try {
+                Thread.sleep(IDLE_CHECK_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            synchronized (restartLock) {
+                if (closed) {
+                    return;
+                }
+                Process current = process;
+                if (current == null || !current.isAlive() || activeRequests > 0) {
                     continue;
                 }
-                throw e;
+                if (System.nanoTime() - lastActivityNanos < timeoutNanos) {
+                    continue;
+                }
+                connections.closeAll();
+                stopProcess(current);
+                deleteSocket();
             }
         }
-        throw new AssertionError("unreachable");
     }
 
     @Override
@@ -188,6 +266,9 @@ public final class ProviderServer implements AutoCloseable {
                 return;
             }
             closed = true;
+            if (idleWatcher != null) {
+                idleWatcher.interrupt();
+            }
             connections.closeAll();
             if (ownsProcess) {
                 Process current = process;
@@ -226,7 +307,7 @@ public final class ProviderServer implements AutoCloseable {
 
         int status = payload.getInt();
         if (status != 0) {
-            throw new IOException(PROCESS_NAME + " failed: " + readUtf8(payload));
+            throw new ProviderErrorException(PROCESS_NAME + " failed: " + readUtf8(payload));
         }
 
         byte[] data = new byte[payload.remaining()];
@@ -239,33 +320,69 @@ public final class ProviderServer implements AutoCloseable {
      * doesn't cause an unbounded restart loop. Any in-flight requests keep using their
      * own connections; this just resets the pool for new ones.
      */
-    private void restart() throws IOException {
+    private void restartLocked() throws IOException {
+        if (closed) {
+            throw new IOException(PROCESS_NAME + " server is closed");
+        }
+        if (isAlive()) {
+            return; // another thread already brought it back
+        }
+        long now = System.nanoTime();
+        if (now - lastRestartNanos < TimeUnit.MILLISECONDS.toNanos(RESTART_COOLDOWN_MS)) {
+            throw new IOException(PROCESS_NAME + " process died too recently to restart");
+        }
+        lastRestartNanos = now;
+        connections.closeAll();
+
+        Process newProcess = spawn();
+        this.process = newProcess;
+        try {
+            waitForSocket();
+        } catch (IOException | RuntimeException e) {
+            stopProcess(newProcess);
+            throw e;
+        }
+        if (closed) {
+            stopProcess(newProcess);
+            throw new IOException(PROCESS_NAME + " server is closed");
+        }
+    }
+
+    /**
+     * After a failed request against an owned process, restarts the process if it
+     * stopped (including exiting after being idle). Returns true if the caller should
+     * retry the request against a live process.
+     */
+    private boolean restartIfStoppedOrExiting(Process failedProcess) throws IOException {
         synchronized (restartLock) {
             if (closed) {
                 throw new IOException(PROCESS_NAME + " server is closed");
             }
-            if (isAlive()) {
-                return; // another thread already brought it back
+            Process current = process;
+            if (current == null) {
+                return false;
             }
-            long now = System.nanoTime();
-            if (now - lastRestartNanos < TimeUnit.MILLISECONDS.toNanos(RESTART_COOLDOWN_MS)) {
-                throw new IOException(PROCESS_NAME + " process died too recently to restart");
+            if (current != failedProcess) {
+                if (current.isAlive()) {
+                    return true;
+                }
+                restartLocked();
+                return true;
             }
-            lastRestartNanos = now;
-            connections.closeAll();
-
-            Process newProcess = spawn();
-            this.process = newProcess;
-            try {
-                waitForSocket();
-            } catch (IOException | RuntimeException e) {
-                stopProcess(newProcess);
-                throw e;
+            if (current.isAlive()) {
+                // An idle provider may be exiting just as the connection drops; wait
+                // briefly for it to finish before deciding it is still healthy.
+                try {
+                    if (!current.waitFor(PROCESS_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)) {
+                        return false;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
             }
-            if (closed) {
-                stopProcess(newProcess);
-                throw new IOException(PROCESS_NAME + " server is closed");
-            }
+            restartLocked();
+            return true;
         }
     }
 
@@ -456,5 +573,12 @@ public final class ProviderServer implements AutoCloseable {
         byte[] bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** An error response from a live provider; not a connection failure. */
+    private static final class ProviderErrorException extends IOException {
+        ProviderErrorException(String message) {
+            super(message);
+        }
     }
 }
