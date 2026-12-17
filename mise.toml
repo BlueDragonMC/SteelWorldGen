@@ -60,6 +60,7 @@ url = "https://github.com/ellipog/calx/releases/download/v{{ version }}/calx-too
 checksum_url = "https://github.com/ellipog/calx/releases/download/v{{ version }}/calx-toolchain-llvm-23.1.5-llvm-mingw-20261104-windows-arm64.tar.xz.sha256"
 
 [tasks.compile-steel]
+description = "Compile the SteelMC provider"
 #sources = ["steel-provider/src/**", "steel-provider/Cargo.lock", "steel-provider/Cargo.toml"]
 usage = '''
 flag "-r --release" default=#false help="Compile the Rust crate in release mode"
@@ -85,15 +86,20 @@ dir = "java-client"
 run = "gradle :minestom:resolveMinecraftData --no-configuration-cache -PminecraftDataFromVersion={{ vars.minecraft_data_from }} -PsteelProvider=../steel-provider/target/debug/steel-provider -PcalciteProvider=../calcite-provider/target/debug/calcite-provider"
 
 [tasks.build]
+description = "Build both native providers and the Java projects"
 #sources = ["java-client/bridge/**/*", "java-client/minestom/**/*", "java-client/demo/**/*", "java-client/gradlew", "java-client/gradlew.bat", "java-client/gradle.properties", "java-client/settings.gradle.kts", "java-client/gradle/**/*"]
 usage = '''
-flag "-r --release" default=#false help="Build with the Rust binary compiled in release mode"
+flag "-r --release" default=#false help="Build both providers in release mode"
 '''
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
+depends = [
+  "compile-steel{{ ' --release' if usage.release else '' }}",
+  "compile-calcite{{ ' --release' if usage.release else '' }}",
+]
 dir = "java-client"
 run = "gradle build -x test -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.compile-calcite]
+description = "Compile the Calcite provider"
 usage = '''
 flag "-r --release" default=#false help="Build the Calcite provider in release mode"
 '''
@@ -108,6 +114,7 @@ dir = "calcite-provider"
 run = "./build.sh --server{{ ' --release' if usage.release else '' }}"
 
 [tasks.demo-calcite]
+description = "Run the demo with the Calcite provider"
 usage = '''
 flag "-r --release" default=#false help="Run the demo against the release Calcite provider"
 '''
@@ -116,6 +123,7 @@ dir = "java-client"
 run = "gradle :demo:run -PworldgenProvider=calcite -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider"
 
 [tasks.build-calcite]
+description = "Build the demo JAR with the Calcite provider"
 usage = '''
 flag "-r --release" default=#false help="Build the demo against the release Calcite provider"
 '''
@@ -138,11 +146,16 @@ run = "gradle clean -PsteelProvider=../steel-provider/target/debug/steel-provide
 depends = ["clean-steel", "clean-calcite", "clean-java", "clean-bench"]
 
 [tasks.build-demo]
-depends = ["compile-steel"]
+description = "Build the demo JAR against the SteelMC provider"
+usage = '''
+flag "-r --release" default=#false help="Compile in release (optimized) mode"
+'''
+depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
 dir = "java-client"
-run = "gradle :demo:build -PsteelProvider=../steel-provider/target/debug/steel-provider -PcalciteProvider=../calcite-provider/target/debug/calcite-provider"
+run = "gradle :demo:build -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.demo]
+description = "Run the demo against the SteelMC provider"
 usage = '''
 flag "-r --release" default=#false help="Run the demo against the release binary"
 '''
@@ -151,6 +164,7 @@ dir = "java-client"
 run = "gradle :demo:run -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.test-steel]
+description = "Run the SteelMC provider tests"
 usage = '''
 flag "-r --release" default=#false help="Run the Rust tests in release mode"
 '''
@@ -166,15 +180,20 @@ cargo test{{ ' --release' if usage.release else '' }}
 """
 
 [tasks.test-java]
+description = "Run the Java tests against both providers"
 usage = '''
-flag "-r --release" default=#false help="Run the Java tests against the release binary"
+flag "-r --release" default=#false help="Run the Java tests against the release binaries"
 '''
 outputs = []
-depends = ["compile-steel{{ ' --release' if usage.release else '' }}"]
+depends = [
+  "compile-steel{{ ' --release' if usage.release else '' }}",
+  "compile-calcite{{ ' --release' if usage.release else '' }}",
+]
 dir = "java-client"
 run = "gradle test -PsteelProvider=../steel-provider/target/{{ 'release' if usage.release else 'debug' }}/steel-provider -PcalciteProvider=../calcite-provider/target/{{ 'release' if usage.release else 'debug' }}/calcite-provider"
 
 [tasks.test-calcite]
+description = "Run the Calcite-specific Java tests"
 usage = '''
 flag "-r --release" default=#false help="Run the Calcite tests against the release provider"
 '''
@@ -186,17 +205,20 @@ run = "gradle :minestom-calcite:test -PsteelProvider=../steel-provider/target/{{
 usage = '''
 flag "-r --release" default=#false help="Run all tests in release mode"
 '''
-depends = ["test-steel{{ ' --release' if usage.release else '' }}"]
+depends = [
+  "test-steel{{ ' --release' if usage.release else '' }}",
+  "test-calcite{{ ' --release' if usage.release else '' }}",
+]
 depends_post = ["test-java{{ ' --release' if usage.release else '' }}"]
 
 [tasks.publish]
 dir = "java-client"
-depends = ["build --release", "compile-calcite --release"]
+depends = ["build --release"]
 run = "gradle publish -PsteelProvider=../steel-provider/target/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider -PreposiliteUsername=\"$REPOSILITE_USERNAME\" -PreposilitePassword=\"$REPOSILITE_TOKEN\""
 
 [tasks.publishToMavenLocal]
 dir = "java-client"
-depends = ["build --release", "compile-calcite --release"]
+depends = ["build --release"]
 run = "gradle publishToMavenLocal -PsteelProvider=../steel-provider/target/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider"
 
 [tasks.steel-checkout]

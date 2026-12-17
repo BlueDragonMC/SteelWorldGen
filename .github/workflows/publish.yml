@@ -24,7 +24,7 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - run: mise run publish
+      - run: mise run -j 1 publish
         env:
           RUSTC_WRAPPER: "sccache"
           REPOSILITE_USERNAME: ${{ secrets.REPOSILITE_USERNAME }}
