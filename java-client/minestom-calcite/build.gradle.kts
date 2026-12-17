@@ -6,15 +6,14 @@ repositories {
     maven(url = "https://reposilite.bluedragonmc.com/releases")
 }
 
-fun providerProperty(name: String): String =
-    providers.gradleProperty(name).orNull
-        ?: throw GradleException(
-            "Missing -P$name=<path>. Run this through mise (for example " +
-                "`mise run test-calcite`) so the provider binaries are selected for you."
-        )
-
-val steelProvider = rootProject.file(providerProperty("steelProvider"))
-val calciteProvider = rootProject.file(providerProperty("calciteProvider"))
+val steelProvider = project.providerBinary(
+    "steelProvider",
+    "../steel-provider/target/debug/steel-provider",
+)
+val calciteProvider = project.providerBinary(
+    "calciteProvider",
+    "../calcite-provider/target/debug/calcite-provider",
+)
 
 dependencies {
     api(project(":minestom"))

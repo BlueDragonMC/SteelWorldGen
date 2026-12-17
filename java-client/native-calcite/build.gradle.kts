@@ -3,13 +3,13 @@ plugins {
     id("publishing-conventions")
 }
 
+requireProviderPropertyForPublishing("calciteProvider")
+
 tasks.processResources {
-    val providerPath = providers.gradleProperty("calciteProvider").orNull
-        ?: throw GradleException(
-            "Missing -PcalciteProvider=<path>. Run this through mise (for example " +
-                "`mise run test-calcite`) so the provider binary is selected for you."
-        )
-    val binary = project.rootProject.file(providerPath)
+    val binary = project.providerBinary(
+        "calciteProvider",
+        "../calcite-provider/target/debug/calcite-provider",
+    )
     inputs.property("calciteProvider", binary.absolutePath)
     inputs.property("calciteProviderExists", binary.isFile)
     inputs.file(binary).optional()

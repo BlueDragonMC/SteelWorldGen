@@ -3,13 +3,13 @@ plugins {
     id("publishing-conventions")
 }
 
+requireProviderPropertyForPublishing("steelProvider")
+
 tasks.processResources {
-    val providerPath = providers.gradleProperty("steelProvider").orNull
-        ?: throw GradleException(
-            "Missing -PsteelProvider=<path>. Run this through mise (for example " +
-                "`mise run build`) so the provider binary is selected for you."
-        )
-    val binary = project.rootProject.file(providerPath)
+    val binary = project.providerBinary(
+        "steelProvider",
+        "../steel-provider/target/debug/steel-provider",
+    )
 
     doFirst {
         if (!binary.isFile) {
