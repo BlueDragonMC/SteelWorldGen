@@ -1,5 +1,6 @@
 package com.bluedragonmc.steelworldgen;
 
+import java.util.Objects;
 import net.minestom.server.instance.generator.Generator;
 
 /**
@@ -15,6 +16,10 @@ public final class WorldGenProvider {
     private static ProviderServer server;
 
     public static void startServer() {
+        getOrStartServer();
+    }
+
+    private static ProviderServer getOrStartServer() {
         synchronized (lock) {
             if (server == null) {
                 try {
@@ -23,6 +28,7 @@ public final class WorldGenProvider {
                     throw new RuntimeException("Failed to start world generation provider", e);
                 }
             }
+            return server;
         }
     }
 
@@ -54,8 +60,8 @@ public final class WorldGenProvider {
      * Returns a chunk generator for the given seed and dimension.
      */
     public static Generator getGenerator(long seed, Dimension dimension) {
-        startServer();
-        return new ProviderWorldGenerator(seed, dimension, server);
+        ProviderServer current = getOrStartServer();
+        return new ProviderWorldGenerator(seed, dimension, current);
     }
 
     /**
@@ -63,7 +69,7 @@ public final class WorldGenProvider {
      * shared process this class manages.
      */
     public static Generator getGenerator(ProviderServer server, long seed, Dimension dimension) {
-        return new ProviderWorldGenerator(seed, dimension, server);
+        return new ProviderWorldGenerator(seed, dimension, Objects.requireNonNull(server, "server"));
     }
 
     public static void closeServer() {

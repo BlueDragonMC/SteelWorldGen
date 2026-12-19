@@ -10,6 +10,9 @@ tasks.processResources {
         "steelProvider",
         "../steel-provider/target/debug/steel-provider",
     )
+    inputs.property("steelProvider", binary.absolutePath)
+    inputs.property("steelProviderExists", binary.isFile)
+    inputs.file(binary).optional()
 
     doFirst {
         if (!binary.isFile) {

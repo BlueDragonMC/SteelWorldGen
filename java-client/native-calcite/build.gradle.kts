@@ -33,6 +33,10 @@ tasks.processResources {
         into("META-INF")
         rename { "LICENSE-Calcite.txt" }
     }
+    from(project.rootProject.file("../LICENSE-Apache-2.0")) {
+        into("META-INF")
+        rename { "LICENSE-Apache-2.0.txt" }
+    }
     from(project.rootProject.file("../calcite-provider/NOTICE")) {
         into("META-INF")
         rename { "NOTICE-Calcite.txt" }

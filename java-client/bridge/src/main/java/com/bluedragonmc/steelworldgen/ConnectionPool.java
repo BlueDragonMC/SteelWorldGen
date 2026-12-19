@@ -83,7 +83,16 @@ final class ConnectionPool {
         permits.release();
     }
 
-    /** Closes every pooled connection, e.g. when the server restarts or shuts down. */
+    /** Closes idle pooled connections without interrupting connections in use. */
+    void closeIdle() {
+        SocketChannel channel;
+        while ((channel = idleConnections.poll()) != null) {
+            allConnections.remove(channel);
+            closeQuietly(channel);
+        }
+    }
+
+    /** Closes every pooled connection, e.g. when the server shuts down. */
     void closeAll() {
         for (SocketChannel channel : allConnections) {
             closeQuietly(channel);

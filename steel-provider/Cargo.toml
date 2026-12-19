@@ -7,7 +7,6 @@ edition = "2024"
 libc = "0.2.191"
 rayon = "1.12.0"
 steel-core = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
-steel-worldgen = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
 steel-registry = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
 steel-utils = { git = "https://github.com/Steel-Foundation/SteelMC", rev = "a681cc29575a15026e94762f61b22606155fdd10" }
 tokio = "1.54.2"

@@ -1,10 +1,10 @@
-/// Calcite's world generation, exposed as a standalone server using the the protocol in PROTOCOL.md.
+/// Calcite's world generation, exposed as a standalone server using the protocol in PROTOCOL.md.
 module calcite_provider
 
 import nbt.tag.{Tag}
 import pack.data.{Data}
 import pack.pin.{jar_version}
-import pack.vanilla.{vanilla_data, vanilla_only}
+import pack.vanilla.{vanilla_data, vanilla_data_disk, vanilla_only}
 import registry.load.{load_registries}
 import registry.registries.{Registries}
 import server.log.{Entry}
@@ -12,13 +12,14 @@ import server.play.{block_states, gen_setup}
 import storage.world_gen.{WorldGenSettings}
 import std.bytes.{i32_be, i64_be, put_u32_be}
 import std.env.{args, variable}
-import std.fs.{make_dir_all, read, remove_file}
+import std.fs.{make_dir_all, remove_file}
 import std.io.{flush}
 import std.net.{Conn, Event, Net, Waker}
+import std.panic.{isolate_owned}
 import std.process.{memory, processors}
 import std.thread.{Task, sleep}
 import std.time.{Instant}
-import std.zip.{Zip}
+import world.chunk.{BlockStates}
 import worldgen.generator.{GenSetup, Job, Made, Worker}
 import worldgen.references.{chunk_key}
 import worldgen.scheduler.{Saved, Scheduler}
@@ -54,10 +55,11 @@ struct Request {
     dimension: u8
 }
 
-/// The data and registries every generator is made from.
+/// The data, registries and block-state table every generator is made from.
 struct Source {
-    bytes: List<u8>
+    data: Shared<Data>
     registries: Registries
+    table: BlockStates
 }
 
 /// A chunk asked for, which a service answers with `Reply`.
@@ -112,8 +114,16 @@ fn dimension_shape(id: String) -> (i32, i32, bool) {
     return (-64, 384, true)
 }
 
+fn default_cache() -> String {
+    let home = match variable("HOME") {
+        some(h) => h,
+        none => variable("USERPROFILE") ?? String("."),
+    }
+    return "{home}/.cache/calcite-worldgen"
+}
+
 /// The data archive Calcite reads vanilla from. CALCITE_DATA names it directly; otherwise it's
-/// kept in CALCITE_CACHE, or in the user's cache directory, as Calcite's server keeps it.
+/// kept in CALCITE_CACHE, or in the user's cache directory.
 fn data_file() -> String {
     if let given = variable("CALCITE_DATA") {
         if not given.is_empty() {
@@ -121,14 +131,8 @@ fn data_file() -> String {
         }
     }
     let cache = match variable("CALCITE_CACHE") {
-        some(given) => given,
-        none => {
-            let home = match variable("HOME") {
-                some(h) => h,
-                none => variable("USERPROFILE") ?? String("."),
-            }
-            "{home}/.cache/calcite-worldgen"
-        },
+        some(given) => if given.is_empty() { default_cache() } else { given },
+        none => default_cache(),
     }
     match make_dir_all(cache) {
         ok => {},
@@ -137,17 +141,16 @@ fn data_file() -> String {
     return "{cache}/vanilla-{jar_version()}.data"
 }
 
-/// Loads vanilla's data and the registries from the archive at `path`, reading or downloading it
-/// as Calcite's server does. The lines Calcite logs are passed to `out`.
-fn load_data(path: String, out: mut List<Entry>) -> (List<u8>, Registries) ! String {
+/// Loads vanilla's disk-backed data, the registries and the block-state table from the archive
+/// at `path`, reading or downloading it as Calcite's server does. The lines Calcite logs are
+/// passed to `out`.
+fn load_data(path: String, out: mut List<Entry>) -> (Shared<Data>, Registries, BlockStates) ! String {
+    let data = try vanilla_data_disk(path.copy(), mut out)
     let zip = try vanilla_data(path.copy(), mut out)
     let resources = vanilla_only(zip)
     let registries = load_registries(resources, none, mut out) ?? { fail String("the registries didn't load") }
-    let bytes = match read(path) {
-        ok(b) => b,
-        err(e) => fail "couldn't read {path}: {e}",
-    }
-    return (bytes, registries)
+    let table = try block_states(registries.copy())
+    return (Shared(data), registries, table)
 }
 
 /// How many generation workers to run. CALCITE_WORKERS overrides the machine's processors, which
@@ -182,7 +185,7 @@ fn setup_for(seed: i64, id: String, source: Shared<Source>) -> GenSetup ! String
         Tag.Compound(_) => generator[String("biome_source")].to_json(),
         _ => fail "dimension {id}'s generator has no biome source",
     }
-    let table = try block_states(source.value.registries.copy())
+    let table = source.value.table.copy()
     var setup = try gen_setup(source.value.registries.copy(), table, settings_id, seed)
     setup.source = some(biome_source)
     let (min_y, height, sky_light) = dimension_shape(id)
@@ -195,13 +198,11 @@ fn setup_for(seed: i64, id: String, source: Shared<Source>) -> GenSetup ! String
 
 /// Writes a framed response: u32 payload length, u32 status, then `data`.
 fn send(net: Net, c: Conn, status: u32, data: List<u8>) {
-    var out = List<u8>()
-    put_u32_be(mut out, u32.wrap(4usize + data.len()))
-    put_u32_be(mut out, status)
-    for b in data {
-        out.push(b)
-    }
-    net.write(c, out)
+    var header = List<u8>()
+    put_u32_be(mut header, u32.wrap(4usize + data.len()))
+    put_u32_be(mut header, status)
+    net.write(c, header)
+    net.write(c, data)
 }
 
 fn send_error(net: Net, c: Conn, message: String) {
@@ -213,6 +214,14 @@ fn rss_mib() -> f64 {
     return f64.nearest(unsafe { memory() }) / 1048576.0
 }
 
+/// Prints and clears the scheduler's logged problems.
+fn report_problems(s: mut Scheduler) {
+    for p in s.problems {
+        eprintln("{p.message}")
+    }
+    s.problems.clear()
+}
+
 /// Gives every request waiting for the chunk at `x`, `z` the chunk's sections, and says how many
 /// chunks it took.
 fn drain_finished(s: mut Scheduler, pending: mut Map<i64, List<Ask>>, replies: mut Sender<Reply>, waker: Waker) -> usize {
@@ -220,7 +229,8 @@ fn drain_finished(s: mut Scheduler, pending: mut Map<i64, List<Ask>>, replies: m
     while let (x, z, chunk, _) = s.take_finished() {
         done += 1
         if let asks = pending.remove(chunk_key(x, z)) {
-            let data = chunk.chunk_data().sections
+            var data = List<u8>()
+            chunk.write_sections(mut data)
             for ask in asks {
                 replies.send(Reply { id: ask.id, status: 0u32, data: data.copy() })
             }
@@ -242,6 +252,19 @@ fn fail_queued(events: mut Receiver<ServiceEvent>, replies: mut Sender<Reply>, w
     }
 }
 
+/// Owned worker copy and job for panic-isolated execution.
+struct WorkerRun {
+    worker: List<Worker>
+    job: Job
+}
+
+fn run_worker_job(r: own WorkerRun) -> (List<Worker>, Made) {
+    let WorkerRun { worker: worker, job: job } = r
+    var w = worker
+    let made = w[0].run(job)
+    return (w, made)
+}
+
 /// One generation worker: it takes jobs from its queue, runs them on its own copy of the worker,
 /// and hands the result back to the scheduler.
 struct GenWorker {
@@ -256,7 +279,7 @@ impl Task for GenWorker {
         let GenWorker { id: id, base: base, jobs: taken, out: sender } = self
         var jobs = taken
         var out = sender
-        var held: Worker? = none
+        var held: List<Worker>? = none
         loop {
             var given: JobGiven? = none
             if held == none {
@@ -270,13 +293,43 @@ impl Task for GenWorker {
                 }
             }
             let handed = given else return
-            var worker = match held.take() {
+            let kind = handed.job.kind()
+            let again = handed.job.retry_copy()
+            let current = match held.take() {
                 some(w) => w,
-                none => base.value.copy(),
+                none => [base.value.copy()],
             }
-            let made = worker.run(handed.job)
+            let made = match isolate_owned(WorkerRun { worker: current, job: handed.job }, run_worker_job) {
+                ok((kept, made)) => {
+                    held = some(kept)
+                    made
+                },
+                err(p) => {
+                    eprintln("calcite-provider: {kind.describe()} panicked: {p.message}")
+                    match again {
+                        some(retry) => match isolate_owned(WorkerRun { worker: [base.value.copy()], job: retry }, run_worker_job) {
+                            ok((kept, made)) => {
+                                held = some(kept)
+                                made
+                            },
+                            err(second) => {
+                                eprintln("calcite-provider: {kind.describe()} panicked again: {second.message}")
+                                let fresh = base.value.copy()
+                                let made = fresh.failed(kind, second.message.copy())
+                                held = some([fresh])
+                                made
+                            },
+                        },
+                        none => {
+                            let fresh = base.value.copy()
+                            let made = fresh.failed(kind, p.message.copy())
+                            held = some([fresh])
+                            made
+                        },
+                    }
+                },
+            }
             out.send(ServiceEvent.JobDone(id, made))
-            held = some(worker)
         }
     }
 }
@@ -312,20 +365,17 @@ impl Task for Service {
                 return
             },
         }
-        let data = match Zip.walk(source.value.bytes.copy()) {
-            ok(zip) => Data.of_zip(zip),
-            err(message) => {
-                fail_queued(mut events, mut replies, waker, message)
-                return
-            },
-        }
-        let engine = match Worker.new(data, setup) {
+        var engine = match Worker.new_shared(source.value.data.copy(), setup) {
             ok(w) => w,
             err(message) => {
                 fail_queued(mut events, mut replies, waker, message)
                 return
             },
         }
+        for e in engine.take_compile_lines() {
+            eprintln("{e.message}")
+        }
+        _ = engine.serve_templates()
         var s = Scheduler.new(engine.structures(), engine.ring_searches())
         s.set_level(engine.level())
         s.set_blend_tables(engine.blend_tables())
@@ -353,6 +403,7 @@ impl Task for Service {
         var quiet_since: Instant? = none
         loop {
             served += drain_finished(mut s, mut pending, mut replies, waker)
+            report_problems(mut s)
             if stats_every > 0 and served >= next_stats {
                 eprintln("calcite-provider: chunks {served} rss {rss_mib():.1} MiB {s.counts()}")
                 next_stats += stats_every
@@ -454,17 +505,20 @@ fn run_benchmark() ! String {
 
     let path = data_file()
     var logs = List<Entry>()
-    let (bytes, registries) = try load_data(path.copy(), mut logs)
-    let source = Shared(Source { bytes: bytes, registries: registries })
-    let setup = try setup_for(seed, String("minecraft:overworld"), source.copy())
-    let data = match Zip.walk(source.value.bytes.copy()) {
-        ok(zip) => Data.of_zip(zip),
-        err(message) => fail message,
+    let (data, registries, table) = try load_data(path.copy(), mut logs)
+    for e in logs {
+        eprintln("{e.message}")
     }
-    let engine = match Worker.new(data, setup) {
+    let source = Shared(Source { data: data, registries: registries, table: table })
+    let setup = try setup_for(seed, String("minecraft:overworld"), source.copy())
+    var engine = match Worker.new_shared(source.value.data.copy(), setup) {
         ok(w) => w,
         err(message) => fail message,
     }
+    for e in engine.take_compile_lines() {
+        eprintln("{e.message}")
+    }
+    _ = engine.serve_templates()
     var s = Scheduler.new(engine.structures(), engine.ring_searches())
     s.set_level(engine.level())
     s.set_blend_tables(engine.blend_tables())
@@ -499,8 +553,10 @@ fn run_benchmark() ! String {
 
     var done = 0usize
     while done < total {
+        report_problems(mut s)
         while let (x, z, chunk, _) = s.take_finished() {
-            let sections = chunk.chunk_data().sections
+            var sections = List<u8>()
+            chunk.write_sections(mut sections)
             if sections.is_empty() {
                 fail "chunk ({x},{z}) must generate sections"
             }
@@ -576,8 +632,11 @@ pub fn main() ! String {
     let target = arguments[0].copy()
     let path = data_file()
     var logs = List<Entry>()
-    let (bytes, registries) = try load_data(path.copy(), mut logs)
-    let source = Shared(Source { bytes: bytes, registries: registries })
+    let (data, registries, table) = try load_data(path.copy(), mut logs)
+    for e in logs {
+        eprintln("{e.message}")
+    }
+    let source = Shared(Source { data: data, registries: registries, table: table })
     let net = Net.new()!
     let waker = net.waker()!
     match endpoint(target.copy()) {
@@ -637,7 +696,15 @@ pub fn main() ! String {
                         }
                     }
                     if reader.at == reader.bytes.len() {
-                        reader.bytes = List<u8>()
+                        reader.bytes.clear()
+                        reader.at = 0
+                    } else if reader.at > 0 {
+                        var rest = List<u8>()
+                        rest.reserve(reader.bytes.len() - reader.at)
+                        for i in reader.at..reader.bytes.len() {
+                            rest.push(reader.bytes[i])
+                        }
+                        reader.bytes = rest
                         reader.at = 0
                     }
                     readers.insert(c.slot(), reader)

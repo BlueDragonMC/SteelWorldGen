@@ -1,5 +1,5 @@
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 plugins {
     java
@@ -49,18 +49,29 @@ publishing {
 
             pom {
                 licenses {
-                    license {
-                        if (project.name == "native-steel") {
+                    if (project.name == "native-steel") {
+                        license {
                             name = "GNU Affero General Public License, Version 3"
                             url = "https://www.gnu.org/licenses/agpl-3.0.txt"
-                        } else if (project.name == "native-calcite") {
-                            name = "MIT License"
-                            url = "https://opensource.org/license/mit"
-                        } else {
+                            distribution = "repo"
+                        }
+                    } else if (project.name == "native-calcite") {
+                        license {
                             name = "Apache License, Version 2.0"
                             url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                            distribution = "repo"
                         }
-                        distribution = "repo"
+                        license {
+                            name = "MIT License"
+                            url = "https://opensource.org/license/mit"
+                            distribution = "repo"
+                        }
+                    } else {
+                        license {
+                            name = "Apache License, Version 2.0"
+                            url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                            distribution = "repo"
+                        }
                     }
                 }
             }
@@ -68,22 +79,13 @@ publishing {
     }
 }
 
-fun getOutputOf(command: String): String? {
-    try {
-        val output = providers.exec {
-            commandLine = command.split(" ")
-        }
-        return output.standardOutput.asText.get().trim()
-    } catch (_: Throwable) {
-        return null
-    }
-}
-
 fun isInCI() = System.getenv("CI") != null
 
 fun getPublishingVersion(): String = if (isInCI()) {
-    val commitSha = getOutputOf("git rev-parse --verify --short HEAD")
-    val date = SimpleDateFormat("YYYY-MM-dd").format(Date())
+    val commitSha = providers.exec {
+        commandLine("git", "rev-parse", "--verify", "--short", "HEAD")
+    }.standardOutput.asText.get().trim()
+    val date = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
 
     "$date-$commitSha"
 } else {

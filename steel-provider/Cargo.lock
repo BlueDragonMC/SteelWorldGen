@@ -2106,7 +2106,6 @@ dependencies = [
  "steel-core",
  "steel-registry",
  "steel-utils",
- "steel-worldgen",
  "tokio",
  "toml",
  "zip",

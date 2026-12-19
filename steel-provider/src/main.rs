@@ -5,11 +5,13 @@ use std::env;
 use std::io;
 use std::net::TcpListener;
 use std::os::unix::net::UnixListener;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use steel_provider::{Dimension, WorldgenContext, initialize, serialize_chunk_sections};
+use steel_provider::{Dimension, WorldgenContext, initialize};
+use steel_utils::locks::SyncMutex;
+use steel_utils::threading::DEBUG_STACK_SIZE;
 
 mod transport;
 
@@ -27,7 +29,7 @@ const CONTEXT_IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Map of (world seed, dimension) to (context and the time the context was last used)
-type ContextCache = Mutex<HashMap<(u64, Dimension), (Arc<WorldgenContext>, Instant)>>;
+type ContextCache = SyncMutex<HashMap<(u64, Dimension), (Arc<WorldgenContext>, Instant)>>;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -71,7 +73,7 @@ fn main() {
 /// request. The `_socket_file` guard (if any) is kept alive for the whole
 /// lifetime of the server so the Unix socket file is removed on exit.
 fn serve(listener: Listener, description: String, _socket_file: Option<SocketFileGuard>) {
-    let contexts: Arc<ContextCache> = Arc::new(Mutex::new(HashMap::new()));
+    let contexts: Arc<ContextCache> = Arc::new(SyncMutex::new(HashMap::new()));
     start_context_sweeper(Arc::clone(&contexts));
 
     eprintln!("steel-provider listening on {description}");
@@ -84,7 +86,7 @@ fn serve(listener: Listener, description: String, _socket_file: Option<SocketFil
                     .name("steelgen-conn".into())
                     // SteelMC's generated code can be stack hungry; give the
                     // handler threads a generous stack.
-                    .stack_size(8 * 1024 * 1024)
+                    .stack_size(DEBUG_STACK_SIZE)
                     .spawn(move || {
                         if let Err(error) = handle_connection(connection, &contexts) {
                             eprintln!("connection error: {error}");
@@ -112,7 +114,7 @@ fn get_or_create_context(
     seed: u64,
     dimension: Dimension,
 ) -> Arc<WorldgenContext> {
-    let mut cache = cache.lock().unwrap();
+    let mut cache = cache.lock();
     if let Some((ctx, last_used)) = cache.get_mut(&(seed, dimension)) {
         *last_used = Instant::now();
         return Arc::clone(ctx);
@@ -130,13 +132,33 @@ fn start_context_sweeper(cache: Arc<ContextCache>) {
         .spawn(move || {
             loop {
                 thread::sleep(SWEEP_INTERVAL);
-                let mut cache = cache.lock().unwrap();
                 let now = Instant::now();
-                let before = cache.len();
-                cache.retain(|_, (_, last_used)| {
-                    now.saturating_duration_since(*last_used) < CONTEXT_IDLE_TIMEOUT
-                });
-                if cache.len() != before {
+                let expired_keys: Vec<_> = {
+                    let cache = cache.lock();
+                    cache
+                        .iter()
+                        .filter(|(_, (_, last_used))| {
+                            now.saturating_duration_since(*last_used) >= CONTEXT_IDLE_TIMEOUT
+                        })
+                        .map(|(key, _)| *key)
+                        .collect()
+                };
+                let mut evicted = Vec::new();
+                if !expired_keys.is_empty() {
+                    let mut cache = cache.lock();
+                    for key in expired_keys {
+                        let still_expired = cache.get(&key).is_some_and(|(_, last_used)| {
+                            now.saturating_duration_since(*last_used) >= CONTEXT_IDLE_TIMEOUT
+                        });
+                        if still_expired && let Some((ctx, _)) = cache.remove(&key) {
+                            evicted.push(ctx);
+                        }
+                    }
+                }
+                if !evicted.is_empty() {
+                    // Drop world contexts outside the cache lock so destroying one
+                    // cannot stall requests for other contexts.
+                    drop(evicted);
                     steel_provider::trim_allocator();
                 }
             }
@@ -164,11 +186,10 @@ fn handle_connection(mut connection: Connection, contexts: &Arc<ContextCache>) -
             continue;
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let ctx = get_or_create_context(contexts, seed, dimension);
-            let chunk = ctx.generate_with_structures(chunk_x, chunk_z);
-            serialize_chunk_sections(&chunk)
-        });
+            ctx.generate_serialized(chunk_x, chunk_z)
+        }));
 
         match result {
             Ok(data) => {

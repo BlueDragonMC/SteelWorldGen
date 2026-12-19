@@ -23,7 +23,7 @@ for arg in "$@"; do
     --debug) MODE="debug" ;;
     --server) SERVER=true ;;
     -h|--help)
-      sed -n '2,11p' "$0"
+      sed -n '2,10p' "$0"
       exit 0
       ;;
     *)
@@ -67,7 +67,9 @@ if [ "$SERVER" = true ]; then
   ( cd "$CHECKOUT" && "$CALX" "${ARGS[@]}" src/calcite.calx -o "$OUT/calcite" )
   echo "calcite-provider: built $OUT/calcite" >&2
 else
-  cp "$ROOT/src/calcite_provider.calx" "$CHECKOUT/src/calcite_provider.calx"
+  COPIED="$CHECKOUT/src/calcite_provider.calx"
+  trap 'rm -f "$COPIED"' EXIT
+  cp "$ROOT/src/calcite_provider.calx" "$COPIED"
   echo "calcite-provider: building ($MODE) with $CALX" >&2
   ( cd "$CHECKOUT" && "$CALX" "${ARGS[@]}" src/calcite_provider.calx -o "$OUT/calcite-provider" )
   echo "calcite-provider: built $OUT/calcite-provider" >&2

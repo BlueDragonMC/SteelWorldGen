@@ -27,6 +27,12 @@ fun Project.requireProviderPropertyForPublishing(propertyName: String) {
                     "(for example via `mise run publish`)."
             )
         }
+        val binary = rootProject.file(configuredPath)
+        if (!binary.isFile) {
+            throw GradleException(
+                "Provider binary for $propertyName does not exist: ${binary.path}"
+            )
+        }
     }
 
     tasks.withType(PublishToMavenLocal::class.java).configureEach {

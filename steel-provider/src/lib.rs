@@ -3,28 +3,26 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use rayon::ThreadPoolBuilder;
 
-use steel_core::behavior::init_behaviors;
-use steel_core::block_entity::init_block_entities;
+use steel_core::bootstrap::init_globals;
 use steel_core::chunk::Chunk;
 use steel_core::chunk::paletted_container::{BiomePalette, BlockPalette, PalettedContainer};
-use steel_core::chunk::section::{ChunkSection, SectionHolder, Sections};
+use steel_core::chunk::section::{ChunkSection, Sections};
 use steel_core::chunk::status::ChunkStatus;
+use steel_core::config::DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES;
 use steel_core::entity::damage::DamageHistory;
-use steel_core::entity::init_entities;
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::world::{World, WorldConfig, WorldStorageConfig};
-use steel_core::worldgen::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
-use steel_registry::vanilla_dimension_types;
-use steel_registry::{REGISTRY, Registry, RegistryExt};
-use steel_utils::types::{Difficulty, GameType};
+use steel_core::worldgen::WorldGeneratorRegistry;
+use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::serial::WriteTo;
+use steel_utils::threading::available_worker_threads;
+use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{BlockStateId, ChunkPos, Identifier};
-use steel_worldgen::biomes::BiomeSourceKind;
 
 mod generated {
     //! Translation tables generated at build time by `build.rs`.
@@ -79,18 +77,9 @@ pub fn trim_allocator() {
     }
 }
 
-static INIT: Once = Once::new();
-
 /// Initialize global SteelMC registries and behaviors.
 pub fn initialize() {
-    INIT.call_once(|| {
-        let mut registry = Registry::new_vanilla();
-        registry.freeze();
-        let _ = REGISTRY.init(registry);
-        init_behaviors();
-        init_block_entities();
-        init_entities();
-    });
+    init_globals();
 }
 
 /// Chunk generator for a single (seed, dimension) pair, ready for use.
@@ -121,11 +110,7 @@ impl WorldgenContext {
     pub fn new(seed: u64, dimension: Dimension) -> Self {
         let generation_pool = Arc::new({
             let mut builder = ThreadPoolBuilder::new()
-                .num_threads(
-                    std::thread::available_parallelism()
-                        .map(|n| n.get())
-                        .unwrap_or(4),
-                )
+                .num_threads(available_worker_threads())
                 .thread_name(|i| format!("steelgen-{i}"));
             if cfg!(debug_assertions) {
                 builder = builder.stack_size(steel_utils::threading::DEBUG_STACK_SIZE);
@@ -135,47 +120,38 @@ impl WorldgenContext {
                 .expect("failed to create rayon generation pool")
         });
 
-        let generator = Arc::new(match dimension {
-            Dimension::Overworld => ChunkGeneratorType::Overworld(OverworldGenerator::new(
-                None,
-                BiomeSourceKind::overworld(seed),
-                seed,
-                &generation_pool,
-            )),
-            Dimension::Nether => ChunkGeneratorType::Nether(NetherGenerator::new(
-                None,
-                BiomeSourceKind::nether(seed),
-                seed,
-                &generation_pool,
-            )),
-            Dimension::End => ChunkGeneratorType::End(EndGenerator::new(
-                None,
-                BiomeSourceKind::end(seed),
-                seed,
-                &generation_pool,
-            )),
-        });
+        let generator_registry = WorldGeneratorRegistry::new_with_builtins()
+            .expect("failed to register SteelMC world generators");
+        let generator_name = match dimension {
+            Dimension::Overworld => "overworld",
+            Dimension::Nether => "the_nether",
+            Dimension::End => "the_end",
+        };
+        let generator_id = Identifier::vanilla_static(generator_name);
+        let generator_config = toml::Value::Table(toml::map::Map::new());
+        let validated = generator_registry
+            .validate_config(&generator_id, &generator_config)
+            .expect("default world generator config must be valid");
+        let output = generator_registry
+            .create(None, &validated, seed as i64, Arc::clone(&generation_pool))
+            .expect("failed to create SteelMC world generator");
 
         let runtime =
             Arc::new(tokio::runtime::Runtime::new().expect("failed to create Tokio runtime"));
 
-        let (dim_type, generator_name, sea_level) = match dimension {
-            Dimension::Overworld => (&vanilla_dimension_types::OVERWORLD, "overworld", 63),
-            Dimension::Nether => (&vanilla_dimension_types::THE_NETHER, "the_nether", 32),
-            Dimension::End => (&vanilla_dimension_types::THE_END, "the_end", 0),
-        };
-        let generation_settings = WorldGenerationSettings {
-            generator: Identifier::vanilla_static(generator_name),
-            config: toml::Value::Table(toml::map::Map::new()),
-            dimension_type: dim_type.key.clone(),
-            min_y: dim_type.min_y,
-            height: dim_type.height,
-        };
+        let dim_type = output.dimension_type;
+        let generation_settings = WorldGenerationSettings::from_generator_config(
+            generator_id.clone(),
+            &output.config,
+            dim_type.key.clone(),
+            dim_type.min_y,
+            dim_type.height,
+        );
         let damage_history = Arc::new(DamageHistory::default());
         let world = runtime
             .block_on(World::new_with_config(
                 runtime.clone(),
-                Identifier::vanilla_static(generator_name),
+                generator_id,
                 dim_type,
                 seed as i64,
                 WorldConfig {
@@ -183,14 +159,14 @@ impl WorldgenContext {
                     game_time_source: GameTimeSource::Primary,
                     storage: WorldStorageConfig::RamOnly,
                     level_data_path: None,
-                    generator: generator.clone(),
+                    generator: Arc::new(output.generator),
                     generation_settings,
                     view_distance: 2,
                     simulation_distance: 2,
-                    max_chained_neighbor_updates: 1_000_000,
+                    max_chained_neighbor_updates: DEFAULT_MAX_CHAINED_NEIGHBOR_UPDATES,
                     compression: None,
-                    is_flat: false,
-                    sea_level,
+                    is_flat: output.is_flat,
+                    sea_level: output.sea_level,
                     default_gamemode: GameType::Survival,
                     difficulty: Difficulty::Normal,
                 },
@@ -256,6 +232,23 @@ impl WorldgenContext {
             .try_chunk(ChunkStatus::Features)
             .expect("requested chunk must be at Features status");
         self.clone_from_chunk(chunk, center)
+    }
+
+    /// Generate a fully decorated chunk and serialize its sections without cloning it first.
+    ///
+    /// This is the path the provider server uses. The returned bytes are in the same
+    /// format as [`serialize_chunk_sections`].
+    ///
+    /// # Panics
+    /// Panics if the request is not satisfied within 60 seconds.
+    #[must_use]
+    pub fn generate_serialized(&self, chunk_x: i32, chunk_z: i32) -> Vec<u8> {
+        let center = ChunkPos::new(chunk_x, chunk_z);
+        let holder = self.requests.request(center);
+        let chunk = holder
+            .try_chunk(ChunkStatus::Features)
+            .expect("requested chunk must be at Features status");
+        serialize_chunk_sections(chunk)
     }
 
     /// Finalize and clone a chunk's sections out of the world into a fresh
@@ -349,7 +342,7 @@ static BIOME_TRANSLATION: OnceLock<Vec<u16>> = OnceLock::new();
 /// The target data version may contain biomes the pinned SteelMC does not know
 /// about, so this cannot be computed from SteelMC's registry alone.
 #[must_use]
-pub fn biome_translation() -> &'static [u16] {
+fn biome_translation() -> &'static [u16] {
     BIOME_TRANSLATION.get_or_init(|| {
         let ranks: HashMap<&str, u16> = generated::BIOME_KEYS_BY_TARGET_RANK
             .iter()
@@ -368,33 +361,6 @@ pub fn biome_translation() -> &'static [u16] {
     })
 }
 
-/// Rewrites a section's biome palette so every biome ID is the alphabetical
-/// rank of its key (see [`biome_translation`]).
-fn remap_biomes(section: &SectionHolder, translation: &[u16]) {
-    let mut guard = section.write();
-
-    // A homogeneous section has a single palette value, so remap it in O(1)
-    // rather than expanding to (and collapsing from) a 64-cell building cube.
-    if matches!(&guard.biomes, BiomePalette::Homogeneous(_)) {
-        if let BiomePalette::Homogeneous(biome) = &mut guard.biomes {
-            *biome = translation[*biome as usize];
-        }
-        return;
-    }
-
-    guard.biomes.finalize_building();
-    guard.biomes.enter_building_mode();
-    for qy in 0..4 {
-        for qz in 0..4 {
-            for qx in 0..4 {
-                let id = guard.biomes.get(qx, qy, qz);
-                guard.biomes.set(qx, qy, qz, translation[id as usize]);
-            }
-        }
-    }
-    guard.biomes.finalize_building();
-}
-
 /// Serialize a chunk's sections (block states and biomes) into the raw network
 /// section byte stream a client-side `ChunkData.Section` reader consumes.
 ///
@@ -407,14 +373,8 @@ fn remap_biomes(section: &SectionHolder, translation: &[u16]) {
 #[must_use]
 pub fn serialize_chunk_sections(chunk: &Chunk) -> Vec<u8> {
     let block_translation = &generated::BLOCK_STATE_TRANSLATION;
-    let sections = chunk.sections();
-
-    // Biome IDs are plain palette values without registry validation, so they
-    // can be remapped in place before the section is re-encoded.
     let translation = biome_translation();
-    for section in &sections.sections {
-        remap_biomes(section, translation);
-    }
+    let sections = chunk.sections();
 
     // Block-state IDs are *validated* by SteelMC, so a target-version ID cannot
     // be written back into the SteelMC chunk. Translate while serializing
@@ -437,7 +397,7 @@ pub fn serialize_chunk_sections(chunk: &Chunk) -> Vec<u8> {
     }
 
     let biome_values = sections.read_all_biomes();
-    let mut cursor = Cursor::new(Vec::new());
+    let mut cursor = Cursor::new(Vec::with_capacity(sections.sections.len() * 8192));
     for (section_index, block_cube) in block_cubes.into_iter().enumerate() {
         let source = sections.sections[section_index].read();
         // Translation preserves air/fluid classification, so the source
@@ -463,8 +423,8 @@ pub fn serialize_chunk_sections(chunk: &Chunk) -> Vec<u8> {
         for y in 0..16 {
             for z in 0..16 {
                 for x in 0..16 {
-                    biome_cube[y][z][x] =
-                        biome_values[biome_base + (y / 4) * 16 + (z / 4) * 4 + x / 4];
+                    let id = biome_values[biome_base + (y / 4) * 16 + (z / 4) * 4 + x / 4];
+                    biome_cube[y][z][x] = translation[id as usize];
                 }
             }
         }
@@ -579,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_normalizes_every_biome_cell_through_translation() {
+    fn serialize_translates_biomes_without_mutating_chunk() {
         initialize();
 
         let ctx = WorldgenContext::new(42, Dimension::Overworld);
@@ -606,9 +566,10 @@ mod tests {
             guard.biomes.finalize_building();
         }
 
-        let _ = serialize_chunk_sections(&chunk);
+        let first = serialize_chunk_sections(&chunk);
+        let second = serialize_chunk_sections(&chunk);
+        assert_eq!(first, second, "serialization must be idempotent");
 
-        let translation = biome_translation();
         let mut idx = 0;
         for section in &chunk.sections().sections {
             let guard = section.read();
@@ -617,8 +578,8 @@ mod tests {
                     for qx in 0..4 {
                         let after = guard.biomes.get(qx, qy, qz);
                         assert_eq!(
-                            after, translation[before[idx] as usize],
-                            "serialization must rewrite every biome cell to the alphabetical rank of its key"
+                            after, before[idx],
+                            "serialization must not mutate the chunk's biome palette"
                         );
                         idx += 1;
                     }
@@ -630,8 +591,7 @@ mod tests {
     #[test]
     fn concurrent_generation_does_not_race() {
         // Contiguous chunks generated from 8 threads: the pattern that used to
-        // panic inside SteelMC's `ChunkGenerationTask::new` (see
-        // examples/burst_race.rs).
+        // panic inside SteelMC's `ChunkGenerationTask::new`.
         initialize();
 
         let ctx = Arc::new(WorldgenContext::new(42, Dimension::Overworld));

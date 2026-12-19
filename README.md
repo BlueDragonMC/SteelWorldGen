@@ -17,7 +17,7 @@ _\* Licensing note: the Java libraries in this repo are Apache-2.0, but SteelMC 
 ## How it works
 
 SteelWorldGen is a bundle of three things:
-1. A native library (SteelMC or Calcite) wrapped in a TCP server that receives requests, generates chunks, and responds with them
+1. A native library (SteelMC or Calcite) wrapped in a socket server that receives requests, generates chunks, and responds with them
 2. A Java client library that sets up one of these generator servers and makes it easy to communicate with them
 3. A Minestom world generator that uses the Java client to request chunks and then convert them into Minestom chunks
 
@@ -90,7 +90,7 @@ theEnd.setChunkSupplier(LightingChunk::new);
 
 The Calcite provider downloads the Minecraft data it needs at runtime (unlike SteelMC, which bundles it into its executable).
 
-The data is downloaded when it's first used, and it is cached in `~/.cache/calcite-worldgen`.
+The data is downloaded when it's first used, and it is cached in `~/.cache/calcite-worldgen/vanilla-<minecraft version>.data`.
 To bake it into an image, run the prefetch class from `steelworldgen-native-calcite` in a build step. For example, with Docker:
 
 ```dockerfile
@@ -122,7 +122,7 @@ mise run build
 mise run build --release
 ```
 
-The Java library is built to `java-client/minestom/build/libs/minestom-dev.jar`. To publish to a Maven repository, modify the hostname in [java-client/minestom/build.gradle.kts](java-client/minestom/build.gradle.kts) and run `mise run publish` (or `mise run publishToMavenLocal`).
+The Java library is built to `java-client/minestom/build/libs/minestom-dev.jar`. To publish to a Maven repository, modify the repository hostname in [java-client/buildSrc/src/main/kotlin/publishing-conventions.gradle.kts](java-client/buildSrc/src/main/kotlin/publishing-conventions.gradle.kts) and run `mise run publish` (or `mise run publishToMavenLocal`).
 
 ### Provider-specific builds and tests
 

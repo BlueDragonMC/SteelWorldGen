@@ -13,9 +13,11 @@ use std::time::{Duration, Instant};
 
 use steel_core::chunk::chunk_holder::ChunkHolder;
 use steel_core::chunk::chunk_map::ChunkMap;
+use steel_core::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use steel_core::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, ChunkTicketKind};
 use steel_core::chunk::status::ChunkStatus;
 use steel_utils::ChunkPos;
+use steel_utils::locks::SyncMutex;
 
 /// Wake-up channel for the scheduling driver. The driver advances scheduling
 /// on a fixed cadence while any request is live and sleeps long when idle so it
@@ -43,13 +45,19 @@ impl DriverSignal {
 
     /// Timed wait; returns on wake or when `timeout` elapses.
     pub(crate) fn wait(&self, timeout: Duration) {
-        let guard = self.mutex.lock().unwrap();
+        let guard = self
+            .mutex
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = self.cvar.wait_timeout(guard, timeout);
     }
 
     /// Wake the driver (used when the first request goes live).
     pub(crate) fn wake(&self) {
-        let guard = self.mutex.lock().unwrap();
+        let guard = self
+            .mutex
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.cvar.notify_one();
         drop(guard);
     }
@@ -71,9 +79,23 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often a caller re-polls its request.
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
 
+/// Chunk status requested for the target and its neighborhood.
+const REQUESTED_STATUS: ChunkStatus = ChunkStatus::Features;
+
+/// Radius of the `Features` square requested around the target chunk. This is the
+/// distance at which the target's terrain dependencies lie.
+const REQUEST_RADIUS: u8 = GENERATION_PYRAMID
+    .get_step_to(REQUESTED_STATUS)
+    .get_accumulated_radius_of(ChunkStatus::Terrain) as u8;
+
+/// Maximum Chebyshev distance the generation dependencies of a requested chunk extend.
+const MAX_GENERATION_HALO: i32 = GENERATION_PYRAMID
+    .get_step_to(REQUESTED_STATUS)
+    .get_accumulated_radius_of(ChunkStatus::Empty) as i32;
+
 /// Chebyshev margin applied when deciding whether a retired request still
-/// overlaps live work. Generation halos reach radius 10.
-const RETENTION_MARGIN: i32 = 11;
+/// overlaps live work.
+const RETENTION_MARGIN: i32 = MAX_GENERATION_HALO + REQUEST_RADIUS as i32;
 
 /// Inclusive chunk-space bounding box `(min_x, min_z, max_x, max_z)`.
 type Region = (i32, i32, i32, i32);
@@ -81,8 +103,7 @@ type Region = (i32, i32, i32, i32);
 /// A completed request whose ticket handle is retained.
 struct Retired {
     /// Never read; kept so its `Drop` (ticket release) runs at the right time.
-    #[allow(dead_code)]
-    handle: ChunkRequestHandle,
+    _handle: ChunkRequestHandle,
     region: Region,
 }
 
@@ -99,8 +120,66 @@ struct Inner {
 pub(crate) struct RequestCoordinator {
     chunk_map: Arc<ChunkMap>,
     driver_signal: Arc<DriverSignal>,
-    inner: Mutex<Inner>,
+    inner: SyncMutex<Inner>,
     next_id: AtomicU64,
+}
+
+/// Removes an in-flight request and releases its driver signal on every exit path.
+struct ActiveRequest<'a> {
+    coordinator: &'a RequestCoordinator,
+    id: u64,
+    signal_started: bool,
+    finished: bool,
+}
+
+impl<'a> ActiveRequest<'a> {
+    fn new(coordinator: &'a RequestCoordinator, id: u64) -> Self {
+        Self {
+            coordinator,
+            id,
+            signal_started: false,
+            finished: false,
+        }
+    }
+
+    fn start_signal(&mut self) {
+        let must_wake = self.coordinator.driver_signal.begin();
+        self.signal_started = true;
+        if must_wake {
+            self.coordinator.driver_signal.wake();
+        }
+    }
+
+    fn finish(mut self, handle: ChunkRequestHandle, region: Region) {
+        {
+            let mut inner = self.coordinator.inner.lock();
+            inner.active.retain(|(active_id, _)| *active_id != self.id);
+            inner.retired.push(Retired {
+                _handle: handle,
+                region,
+            });
+            prune(&mut inner);
+        }
+        if self.signal_started {
+            self.coordinator.driver_signal.end();
+            self.signal_started = false;
+        }
+        self.finished = true;
+    }
+}
+
+impl Drop for ActiveRequest<'_> {
+    fn drop(&mut self) {
+        if self.signal_started {
+            self.coordinator.driver_signal.end();
+            self.signal_started = false;
+        }
+        if !self.finished {
+            let mut inner = self.coordinator.inner.lock();
+            inner.active.retain(|(active_id, _)| *active_id != self.id);
+            prune(&mut inner);
+        }
+    }
 }
 
 impl RequestCoordinator {
@@ -108,31 +187,30 @@ impl RequestCoordinator {
         Arc::new(Self {
             chunk_map,
             driver_signal,
-            inner: Mutex::new(Inner::default()),
+            inner: SyncMutex::new(Inner::default()),
             next_id: AtomicU64::new(0),
         })
     }
 
-    /// Request the 3×3 `Features` neighborhood around `center` and block until
+    /// Request the `Features` neighborhood around `center` and block until
     /// it is ready, returning the center's holder.
     pub(crate) fn request(&self, center: ChunkPos) -> Arc<ChunkHolder> {
         let region = region_of(center);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
             inner.active.push((id, region));
             inner.idle_since = None;
         }
+        let mut active = ActiveRequest::new(self, id);
 
         let handle = self.chunk_map.request_square(
             center,
-            1,
-            ChunkStatus::Features,
-            ChunkTicketKind::Command,
+            REQUEST_RADIUS,
+            REQUESTED_STATUS,
+            ChunkTicketKind::Pregen,
         );
-        if self.driver_signal.begin() {
-            self.driver_signal.wake();
-        }
+        active.start_signal();
 
         let deadline = Instant::now() + REQUEST_TIMEOUT;
         loop {
@@ -141,7 +219,6 @@ impl RequestCoordinator {
                 ChunkRequestState::Cancelled => panic!("chunk request was cancelled"),
                 ChunkRequestState::Pending { .. } => {
                     if Instant::now() >= deadline {
-                        self.driver_signal.end();
                         panic!(
                             "chunk generation for {center:?} did not finish within {REQUEST_TIMEOUT:?}"
                         );
@@ -150,7 +227,6 @@ impl RequestCoordinator {
                 }
             }
         }
-        self.driver_signal.end();
 
         let ready = handle
             .ready_chunks()
@@ -161,11 +237,7 @@ impl RequestCoordinator {
             .find(|h| h.get_pos() == center)
             .expect("ready request must contain the requested center");
 
-        let mut inner = self.inner.lock().unwrap();
-        inner.active.retain(|(active_id, _)| *active_id != id);
-        inner.retired.push(Retired { handle, region });
-        prune(&mut inner);
-
+        active.finish(handle, region);
         holder
     }
 
@@ -173,7 +245,7 @@ impl RequestCoordinator {
     /// Their ticket releases make the chunks unloadable on the driver's next ticks,
     /// so an idle provider stops holding generated chunks while its context stays warm.
     pub(crate) fn expire_idle(&self, timeout: Duration) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         if !inner.active.is_empty() || inner.retired.is_empty() {
             inner.idle_since = None;
             return;
@@ -201,13 +273,14 @@ fn prune(inner: &mut Inner) {
     retired.retain(|r| active.iter().any(|(_, a)| regions_overlap(*a, r.region)));
 }
 
-/// The 3×3 region a request for `center` covers.
+/// The requested square around `center` covered by a request.
 fn region_of(center: ChunkPos) -> Region {
+    let radius = i32::from(REQUEST_RADIUS);
     (
-        center.0.x - 1,
-        center.0.y - 1,
-        center.0.x + 1,
-        center.0.y + 1,
+        center.0.x - radius,
+        center.0.y - radius,
+        center.0.x + radius,
+        center.0.y + radius,
     )
 }
 

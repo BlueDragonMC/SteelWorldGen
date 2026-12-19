@@ -15,21 +15,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProviderServerTest {
     @Test void connectsToExternalServer() throws Exception {
         Path executable = extractTestBinary();
-        int port;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            port = socket.getLocalPort();
-        }
-
-        Process process = new ProcessBuilder(executable.toString(), "127.0.0.1:" + port).start();
-        drain(process);
         try {
-            try (ProviderServer server = new ProviderServer("127.0.0.1:" + port)) {
-                byte[] chunk = server.requestChunk(42, 0, 0);
-                assertTrue(chunk.length > 0, "chunk sections requested over TCP must not be empty");
+            int port;
+            try (ServerSocket socket = new ServerSocket(0)) {
+                port = socket.getLocalPort();
+            }
+
+            Process process = new ProcessBuilder(executable.toString(), "127.0.0.1:" + port).start();
+            drain(process);
+            try {
+                try (ProviderServer server = new ProviderServer("127.0.0.1:" + port)) {
+                    byte[] chunk = server.requestChunk(42, 0, 0);
+                    assertTrue(chunk.length > 0, "chunk sections requested over TCP must not be empty");
+                }
+            } finally {
+                process.destroy();
+                process.waitFor();
             }
         } finally {
-            process.destroy();
-            process.waitFor();
+            Files.deleteIfExists(executable);
         }
     }
 
@@ -63,19 +67,23 @@ class ProviderServerTest {
 
     @Test void stopsIdleOwnedProcessAndRestartsOnNextRequest() throws Exception {
         Path executable = extractTestBinary();
-        try (ProviderServer server = new ProviderServer(executable, 500)) {
-            byte[] before = server.requestChunk(42, 0, 0);
-            assertTrue(before.length > 0, "server must generate chunks before idling");
+        try {
+            try (ProviderServer server = new ProviderServer(executable, 500)) {
+                byte[] before = server.requestChunk(42, 0, 0);
+                assertTrue(before.length > 0, "server must generate chunks before idling");
 
-            Process first = server.process();
-            assertTrue(first.isAlive(), "the original provider process must be running");
-            assertTrue(first.waitFor(5, TimeUnit.SECONDS), "an idle owned process must be stopped");
+                Process first = server.process();
+                assertTrue(first.isAlive(), "the original provider process must be running");
+                assertTrue(first.waitFor(5, TimeUnit.SECONDS), "an idle owned process must be stopped");
 
-            byte[] after = server.requestChunk(42, 0, 0);
-            assertTrue(after.length > 0, "request after an idle stop must succeed");
-            Process second = server.process();
-            assertTrue(second != first, "a fresh provider process must be started after idle shutdown");
-            assertTrue(second.isAlive(), "the replacement process must be running");
+                byte[] after = server.requestChunk(42, 0, 0);
+                assertTrue(after.length > 0, "request after an idle stop must succeed");
+                Process second = server.process();
+                assertTrue(second != first, "a fresh provider process must be started after idle shutdown");
+                assertTrue(second.isAlive(), "the replacement process must be running");
+            }
+        } finally {
+            Files.deleteIfExists(executable);
         }
     }
 

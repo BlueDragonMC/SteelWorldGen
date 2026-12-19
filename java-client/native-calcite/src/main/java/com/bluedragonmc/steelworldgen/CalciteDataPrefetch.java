@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Downloads and verifies the Minecraft vanilla data archive that Calcite needs at runtime.
@@ -36,10 +37,18 @@ public final class CalciteDataPrefetch {
             return;
         }
 
-        if (CalciteDataPrefetch.class.getClassLoader().getResource("META-INF/steelworldgen/provider-steel") != null) {
+        ClassLoader loader = CalciteDataPrefetch.class.getClassLoader();
+        boolean steel = loader.getResource("META-INF/steelworldgen/provider-steel") != null;
+        boolean calcite = loader.getResource("META-INF/steelworldgen/provider-calcite") != null;
+        if (steel && calcite) {
             throw new IOException(
                     "Both SteelMC and Calcite world generation providers are on the classpath; " +
                             "depend on exactly one of steelworldgen-native-steel or steelworldgen-native-calcite");
+        }
+        if (!calcite) {
+            throw new IOException(
+                    "Calcite provider executable not found in JAR: " + BINARY_RESOURCE +
+                            " (add steelworldgen-native-calcite)");
         }
         Path executable = extract();
         int status;
@@ -51,7 +60,20 @@ public final class CalciteDataPrefetch {
                 command.add(args[0]);
             }
             Process process = new ProcessBuilder(command).inheritIO().start();
-            status = process.waitFor();
+            try {
+                status = process.waitFor();
+            } catch (InterruptedException e) {
+                process.destroy();
+                try {
+                    if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                        process.destroyForcibly();
+                    }
+                } catch (InterruptedException ignored) {
+                    process.destroyForcibly();
+                }
+                Thread.currentThread().interrupt();
+                throw e;
+            }
         } finally {
             Files.deleteIfExists(executable);
         }
@@ -66,12 +88,16 @@ public final class CalciteDataPrefetch {
                 throw new IOException("World generation provider executable not found in JAR: " + BINARY_RESOURCE);
             }
             Path temp = Files.createTempFile("worldgen-provider", "");
-            temp.toFile().deleteOnExit();
-            Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
-            if (!temp.toFile().setExecutable(true)) {
-                throw new IOException("Failed to mark worldgen-provider executable: " + temp);
+            try {
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+                if (!temp.toFile().setExecutable(true)) {
+                    throw new IOException("Failed to mark worldgen-provider executable: " + temp);
+                }
+                return temp;
+            } catch (IOException | RuntimeException e) {
+                Files.deleteIfExists(temp);
+                throw e;
             }
-            return temp;
         }
     }
 }

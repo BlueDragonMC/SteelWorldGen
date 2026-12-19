@@ -71,10 +71,9 @@ fn main() {
                             break;
                         }
                         let (x, z) = work[i];
-                        let chunk = ctx.generate_with_structures(x, z);
-                        let data = steel_provider::serialize_chunk_sections(&chunk);
+                        let data = ctx.generate_serialized(x, z);
                         assert!(
-                            !chunk.sections().sections.is_empty() && !data.is_empty(),
+                            !data.is_empty(),
                             "chunk ({x},{z}) must generate sections"
                         );
                         done += 1;

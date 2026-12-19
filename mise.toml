@@ -213,7 +213,7 @@ depends_post = ["test-java{{ ' --release' if usage.release else '' }}"]
 
 [tasks.publish]
 dir = "java-client"
-depends = ["build --release"]
+depends = ["build --release", "test --release"]
 run = "gradle publish -PsteelProvider=../steel-provider/target/release/steel-provider -PcalciteProvider=../calcite-provider/target/release/calcite-provider -PreposiliteUsername=\"$REPOSILITE_USERNAME\" -PreposilitePassword=\"$REPOSILITE_TOKEN\""
 
 [tasks.publishToMavenLocal]
