@@ -12,7 +12,7 @@ java = "25"
 rust = "nightly-2026-11-17"
 
 [tools."http:calx"]
-version = "0.1.0-nightly.202612151309"
+version = "0.1.0-nightly.202612160808"
 strip_components = 1
 
 [tools."http:calx".platforms.linux-x64]
@@ -36,7 +36,7 @@ url = "https://github.com/ellipog/calx/releases/download/v{{ version }}/calx-{{ 
 checksum_url = "https://github.com/ellipog/calx/releases/download/v{{ version }}/calx-{{ version }}-windows-arm64.zip.sha256"
 
 [tools."http:calx-toolchain"]
-version = "0.1.0-nightly.202612151309"
+version = "0.1.0-nightly.202612160808"
 strip_components = 1
 
 [tools."http:calx-toolchain".platforms.linux-x64]

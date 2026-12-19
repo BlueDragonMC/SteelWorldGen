@@ -50,42 +50,42 @@ url = "https://github.com/gradle/gradle-distributions/releases/download/v9.9.4/g
 url_api = "https://api.github.com/repos/gradle/gradle-distributions/releases/assets/860595845"
 
 [[tools."http:calx"]]
-version = "0.1.0-nightly.202612151309"
+version = "0.1.0-nightly.202612160808"
 backend = "http:calx"
-specifiers = ["0.1.0-nightly.202612151309"]
+specifiers = ["0.1.0-nightly.202612160808"]
 unsupported_platforms = ["macos-x64"]
 
 [tools."http:calx".options]
 strip_components = "1"
 
 [tools."http:calx"."platforms.linux-arm64"]
-checksum = "sha256:0183fcbcfd7aef042ecd4aa1689f1416242e803b016b771e019adeea4ae698c6"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-linux-arm64.tar.gz"
+checksum = "sha256:5808d87955d7975c6d8c494108a039ac9f581c3115ba8f2e515aadab1d012bd0"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-linux-arm64.tar.gz"
 
 [tools."http:calx"."platforms.linux-arm64-musl"]
-checksum = "sha256:0183fcbcfd7aef042ecd4aa1689f1416242e803b016b771e019adeea4ae698c6"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-linux-arm64.tar.gz"
+checksum = "sha256:5808d87955d7975c6d8c494108a039ac9f581c3115ba8f2e515aadab1d012bd0"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-linux-arm64.tar.gz"
 
 [tools."http:calx"."platforms.linux-x64"]
-checksum = "sha256:9b4a1581782200841e7490691c5abf3c36d83112fbc37f8600b11e598c75a905"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-linux-x64.tar.gz"
+checksum = "sha256:834730b8dc4176d2a5d9fa7f4e0487150499e611ce342acffa1eb4af0337c3c2"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-linux-x64.tar.gz"
 
 [tools."http:calx"."platforms.linux-x64-musl"]
-checksum = "sha256:9b4a1581782200841e7490691c5abf3c36d83112fbc37f8600b11e598c75a905"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-linux-x64.tar.gz"
+checksum = "sha256:834730b8dc4176d2a5d9fa7f4e0487150499e611ce342acffa1eb4af0337c3c2"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-linux-x64.tar.gz"
 
 [tools."http:calx"."platforms.macos-arm64"]
-checksum = "sha256:dda516186163b7d1b8d935c1a1dd1c63ce98013f41c5a70db1ce200a197cd35d"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-macos-arm64.tar.gz"
+checksum = "sha256:dacd1b609272c485dcbebddf701473d6445fd5a7c14395fc0f7c39bbe70ed9f4"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-macos-arm64.tar.gz"
 
 [tools."http:calx"."platforms.windows-x64"]
-checksum = "sha256:79e74e76af23b12703bed9ddaba046bf347abf1d3b776aedef3fcb60e78ab8e1"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-0.1.0-nightly.202612151309-windows-x64.zip"
+checksum = "sha256:5e988bcae6ddc96b0768c548f2422e325a6fd401d0a597a9639148d58370d560"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-0.1.0-nightly.202612160808-windows-x64.zip"
 
 [[tools."http:calx-toolchain"]]
-version = "0.1.0-nightly.202612151309"
+version = "0.1.0-nightly.202612160808"
 backend = "http:calx-toolchain"
-specifiers = ["0.1.0-nightly.202612151309"]
+specifiers = ["0.1.0-nightly.202612160808"]
 unsupported_platforms = ["macos-x64"]
 
 [tools."http:calx-toolchain".options]
@@ -93,27 +93,27 @@ strip_components = "1"
 
 [tools."http:calx-toolchain"."platforms.linux-arm64"]
 checksum = "sha256:274929dc7ae41d208ea677ec165024f41df9dd558a2b177eb0a4c155f39781ce"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-linux-arm64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-linux-arm64.tar.xz"
 
 [tools."http:calx-toolchain"."platforms.linux-arm64-musl"]
 checksum = "sha256:274929dc7ae41d208ea677ec165024f41df9dd558a2b177eb0a4c155f39781ce"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-linux-arm64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-linux-arm64.tar.xz"
 
 [tools."http:calx-toolchain"."platforms.linux-x64"]
 checksum = "sha256:c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-linux-x64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-linux-x64.tar.xz"
 
 [tools."http:calx-toolchain"."platforms.linux-x64-musl"]
 checksum = "sha256:c25411b751b040134c0f7612e36a466d561bc9ffeddfd6a5f0de6ff9d2b2e6d9"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-linux-x64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-linux-x64.tar.xz"
 
 [tools."http:calx-toolchain"."platforms.macos-arm64"]
 checksum = "sha256:a5efc34e8b2ec2a1476b7764645be4784fd3489103c51bbbe6b7dc94b0f7219f"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-macos-arm64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-macos-arm64.tar.xz"
 
 [tools."http:calx-toolchain"."platforms.windows-x64"]
 checksum = "sha256:fc3b075b55732dc4cb46641ce5fc53302e564f3ad2bee205eb7c4e91aa938202"
-url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612151309/calx-toolchain-llvm-23.1.5-llvm-mingw-20261104-windows-x64.tar.xz"
+url = "https://github.com/ellipog/calx/releases/download/v0.1.0-nightly.202612160808/calx-toolchain-llvm-23.1.5-llvm-mingw-20261104-windows-x64.tar.xz"
 
 [[tools.java]]
 version = "25.0.5.1+2.0.LTS"

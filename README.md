@@ -148,13 +148,13 @@ Here are some benchmarks from my ThinkPad P1 Gen 6 laptop with an Intel Core i7-
 
 | Profile | Chunks/s (median, min–max) | Chunks/s per CPU-sec | Avg CPU cores (% of 20) | Avg RSS | Peak RSS |
 |---------|----------------------------|----------------------|-------------------------|---------|----------|
-| Steel | 1309.2 (1273.6–1320.1) | 73.7 | 17.7 (89%) | 0.94 GiB | 1.36 GiB |
-| Fabric (vanilla baseline) | 89.6 (89.5–90.9) | 19.9 | 4.5 (23%) | 2.14 GiB | 3.66 GiB |
-| Calcite server | 1090.5 (1073.0–1125.7) | 114.0 | 9.5 (48%) | 0.57 GiB | 0.66 GiB |
-| steel-provider (native) | 1204.2 (1161.9–1207.7) | 64.1 | 18.7 (94%) | 0.46 GiB | 0.82 GiB |
-| calcite-provider (native) | 1699.8 (1642.4–1703.9) | 98.3 | 17.2 (86%) | 0.68 GiB | 0.89 GiB |
-| Minestom interop (Steel) | 670.2 (656.3–688.5) | 44.3 | 15.1 (75%) | 2.14 GiB | 3.72 GiB |
-| Minestom interop (Calcite) | 779.7 (777.7–802.9) | 57.2 | 13.6 (68%) | 2.41 GiB | 4.13 GiB |
+| Steel | 1353.3 (1262.3–1363.7) | 76.1 | 17.7 (89%) | 0.93 GiB | 1.37 GiB |
+| Fabric (vanilla baseline) | 91.2 (90.1–93.8) | 20.3 | 4.5 (22%) | 2.14 GiB | 3.47 GiB |
+| Calcite server | 1189.9 (1149.7–1201.1) | 125.7 | 9.4 (47%) | 0.53 GiB | 0.63 GiB |
+| steel-provider (native) | 1295.2 (1255.2–1298.9) | 68.0 | 19.0 (95%) | 0.45 GiB | 0.82 GiB |
+| calcite-provider (native) | 1913.4 (1886.2–1924.4) | 112.3 | 17.1 (86%) | 0.49 GiB | 0.62 GiB |
+| Minestom interop (Steel) | 701.1 (672.3–736.8) | 45.9 | 15.3 (76%) | 2.20 GiB | 4.15 GiB |
+| Minestom interop (Calcite) | 833.8 (826.1–885.1) | 61.6 | 13.4 (67%) | 2.41 GiB | 4.24 GiB |
 
 Reproduce the benchmarks yourself using `mise run bench`. It takes me about 10 minutes to run all 3 trials.
 
