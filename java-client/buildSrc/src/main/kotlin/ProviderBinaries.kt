@@ -19,26 +19,30 @@ fun Project.providerBinary(propertyName: String, defaultRelativePath: String): F
  */
 fun Project.requireProviderPropertyForPublishing(propertyName: String) {
     val configuredPath = providers.gradleProperty(propertyName).orNull
-
-    fun validate() {
-        if (configuredPath == null) {
-            throw GradleException(
-                "Missing -P$propertyName=<path> for publishing. Pass the provider binary explicitly " +
-                    "(for example via `mise run publish`)."
-            )
-        }
-        val binary = rootProject.file(configuredPath)
-        if (!binary.isFile) {
-            throw GradleException(
-                "Provider binary for $propertyName does not exist: ${binary.path}"
-            )
-        }
-    }
+    val binary = configuredPath?.let { rootProject.file(it) }
 
     tasks.withType(PublishToMavenLocal::class.java).configureEach {
-        doFirst("validate $propertyName is set explicitly") { validate() }
+        doFirst("validate $propertyName is set explicitly") {
+            validateProviderBinary(propertyName, configuredPath, binary)
+        }
     }
     tasks.withType(PublishToMavenRepository::class.java).configureEach {
-        doFirst("validate $propertyName is set explicitly") { validate() }
+        doFirst("validate $propertyName is set explicitly") {
+            validateProviderBinary(propertyName, configuredPath, binary)
+        }
+    }
+}
+
+private fun validateProviderBinary(propertyName: String, configuredPath: String?, binary: File?) {
+    if (configuredPath == null) {
+        throw GradleException(
+            "Missing -P$propertyName=<path> for publishing. Pass the provider binary explicitly " +
+                "(for example via `mise run publish`)."
+        )
+    }
+    if (binary == null || !binary.isFile) {
+        throw GradleException(
+            "Provider binary for $propertyName does not exist: ${binary?.path ?: configuredPath}"
+        )
     }
 }
